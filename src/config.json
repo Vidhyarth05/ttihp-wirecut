@@ -30,7 +30,7 @@
   "//": "    imem_pe3    : (1352.16, 551.88) N  (pins DOWN, y=[551.88, 670.66], X-aligned to imem_pe2)",
 
   "meta": {
-    "flow": "Classic",
+    "flow": "SramClassic",
     "substituting_steps": { "+OpenROAD.GeneratePDN": "Project.ExtendPowerStripes" }
   },
 
