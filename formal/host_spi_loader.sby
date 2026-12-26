@@ -1,0 +1,20 @@
+[tasks]
+bmc
+prove
+
+[options]
+bmc: mode bmc
+bmc: depth 20
+prove: mode prove
+prove: depth 4
+
+[engines]
+bmc: abc bmc3
+prove: abc pdr
+
+[script]
+read -formal host_spi_loader.v
+prep -top host_spi_loader
+
+[files]
+../src/host_spi_loader.v
