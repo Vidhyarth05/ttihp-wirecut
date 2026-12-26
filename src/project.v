@@ -68,7 +68,7 @@ module tt_um_vidhyarth05_wirecut (
       .sram_dout4_i    (sram_dout4)
   );
 
-  // Bank 0: imem_pe0 (bottom row, x = 3.36, y = 3.78, FS)
+  // Bank 0: imem_pe0 (Column A, x = 408.00, y = 30.24, FS)
   RM_IHPSG13_1P_256x16_c2_bm_bist imem_pe0 (
       .A_CLK      (clk),
       .A_MEN      (sram_men[0]),
@@ -89,7 +89,7 @@ module tt_um_vidhyarth05_wirecut (
       .A_BIST_BM  (16'd0)
   );
 
-  // Bank 1: imem_pe1 (bottom row, x = 408.00, y = 3.78, FS)
+  // Bank 1: imem_pe1 (Column A, x = 408.00, y = 291.06, FS)
   RM_IHPSG13_1P_256x16_c2_bm_bist imem_pe1 (
       .A_CLK      (clk),
       .A_MEN      (sram_men[1]),
@@ -110,7 +110,7 @@ module tt_um_vidhyarth05_wirecut (
       .A_BIST_BM  (16'd0)
   );
 
-  // Bank 2: imem_pe2 (bottom row, x = 947.52, y = 3.78, FS)
+  // Bank 2: imem_pe2 (Column B, x = 1352.16, y = 30.24, FS)
   RM_IHPSG13_1P_256x16_c2_bm_bist imem_pe2 (
       .A_CLK      (clk),
       .A_MEN      (sram_men[2]),
@@ -131,7 +131,7 @@ module tt_um_vidhyarth05_wirecut (
       .A_BIST_BM  (16'd0)
   );
 
-  // Bank 3: imem_pe3 (bottom row, x = 1352.16, y = 3.78, FS)
+  // Bank 3: imem_pe3 (Column B, x = 1352.16, y = 551.88, N)
   RM_IHPSG13_1P_256x16_c2_bm_bist imem_pe3 (
       .A_CLK      (clk),
       .A_MEN      (sram_men[3]),
@@ -152,7 +152,7 @@ module tt_um_vidhyarth05_wirecut (
       .A_BIST_BM  (16'd0)
   );
 
-  // Bank 4: trace_sram0 (top row, x = 3.36, y = 582.12, N — X-aligned to imem_pe0)
+  // Bank 4: trace_sram0 (Column A, x = 408.00, y = 551.88, N — X-aligned to imem_pe0/pe1)
   RM_IHPSG13_1P_256x16_c2_bm_bist trace_sram0 (
       .A_CLK      (clk),
       .A_MEN      (sram_men[4]),

@@ -17,13 +17,17 @@
 
   "//": "======== IHP SRAM macros (5x RM_IHPSG13_1P_256x16_c2_bm_bist) ========",
   "//": "Die size (8x4): 1724.16 x 710.64 um; core area: [2.88, 3.78] .. [1721.28, 706.86].",
-  "//": "Macro size: 236.80 x 118.78 um.",
-  "//": "Every macro x obeys x = 3.36 + n * 11.24 um (and is a multiple of 44.96 um PDN pitch & 0.48 um CoreSite X):",
-  "//": "  imem_pe0    : n=0   -> x=   3.36, y=  3.78, FS (pins face UP)",
-  "//": "  imem_pe1    : n=36  -> x= 408.00, y=  3.78, FS (pins face UP)",
-  "//": "  imem_pe2    : n=84  -> x= 947.52, y=  3.78, FS (pins face UP)",
-  "//": "  imem_pe3    : n=120 -> x=1352.16, y=  3.78, FS (pins face UP)",
-  "//": "  trace_sram0 : n=0   -> x=   3.36, y=582.12, N  (pins face DOWN, X-aligned to imem_pe0)",
+  "//": "All 43 fixed top-level Metal4 pins live at x=[29.61, 191.19], y=[709.64, 710.64].",
+  "//": "Macro size: 236.80 x 118.78 um. Stacked in 2 aligned X-columns strictly RIGHT of all pins:",
+  "//": "  Every macro x obeys x = 3.36 + n * 11.24 um (and is a multiple of 44.96 um PDN pitch & 0.48 um CoreSite X).",
+  "//": "  Every macro y is snapped to the 3.78 um CoreSite row height with >= 26 um edge clearance.",
+  "//": "  Column A (n=36,  x= 408.00, +216.81 um right of pins):",
+  "//": "    imem_pe0    : ( 408.00,  30.24) FS (pins UP,   y=[ 30.24, 149.02])",
+  "//": "    imem_pe1    : ( 408.00, 291.06) FS (pins UP,   y=[291.06, 409.84])",
+  "//": "    trace_sram0 : ( 408.00, 551.88) N  (pins DOWN, y=[551.88, 670.66], X-aligned to imem_pe0/pe1)",
+  "//": "  Column B (n=120, x=1352.16, 132.32 um left of right core edge):",
+  "//": "    imem_pe2    : (1352.16,  30.24) FS (pins UP,   y=[ 30.24, 149.02])",
+  "//": "    imem_pe3    : (1352.16, 551.88) N  (pins DOWN, y=[551.88, 670.66], X-aligned to imem_pe2)",
 
   "meta": {
     "flow": "Classic",
@@ -33,11 +37,11 @@
   "MACROS": {
     "RM_IHPSG13_1P_256x16_c2_bm_bist": {
       "instances": {
-        "imem_pe0":    { "location": [3.36, 3.78],    "orientation": "FS" },
-        "imem_pe1":    { "location": [408.00, 3.78],  "orientation": "FS" },
-        "imem_pe2":    { "location": [947.52, 3.78],  "orientation": "FS" },
-        "imem_pe3":    { "location": [1352.16, 3.78], "orientation": "FS" },
-        "trace_sram0": { "location": [3.36, 582.12],  "orientation": "N"  }
+        "imem_pe0":    { "location": [408.00, 30.24],   "orientation": "FS" },
+        "imem_pe1":    { "location": [408.00, 291.06],  "orientation": "FS" },
+        "trace_sram0": { "location": [408.00, 551.88],  "orientation": "N"  },
+        "imem_pe2":    { "location": [1352.16, 30.24],  "orientation": "FS" },
+        "imem_pe3":    { "location": [1352.16, 551.88], "orientation": "N"  }
       },
       "gds": ["pdk_dir::libs.ref/sg13cmos5l_sram/gds/RM_IHPSG13_1P_256x16_c2_bm_bist.gds"],
       "lef": ["pdk_dir::libs.ref/sg13cmos5l_sram/lef/RM_IHPSG13_1P_256x16_c2_bm_bist.lef"],
@@ -48,6 +52,9 @@
       }
     }
   },
+
+  "FP_MACRO_HORIZONTAL_HALO": 12,
+  "FP_MACRO_VERTICAL_HALO": 12,
 
   "PDN_MACRO_CONNECTIONS": [
     "imem_pe0 VPWR VGND VDD! VSS!",
