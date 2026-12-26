@@ -1,0 +1,18 @@
+# Phase 1 local verification Makefile (does not touch Phase 0 test/Makefile)
+SIM ?= icarus
+TOPLEVEL_LANG ?= verilog
+SRC_DIR = $(PWD)/../src
+
+ifeq ($(TEST_TARGET),diff)
+  VERILOG_SOURCES = $(SRC_DIR)/pe_core.v $(PWD)/tb_pe_core.v
+  TOPLEVEL = tb_pe_core
+  COCOTB_TEST_MODULES = test_pe_diff
+  SIM_BUILD = sim_build/pe_diff
+else
+  VERILOG_SOURCES = $(SRC_DIR)/pe_core.v $(SRC_DIR)/lean_phy.v $(SRC_DIR)/pe_lean_lane.v $(PWD)/tb_pe_lean_lane.v
+  TOPLEVEL = tb_pe_lean_lane
+  COCOTB_TEST_MODULES = test_protocols
+  SIM_BUILD = sim_build/protocols
+endif
+
+include $(shell cocotb-config --makefiles)/Makefile.sim
