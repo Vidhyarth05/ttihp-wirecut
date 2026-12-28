@@ -80,10 +80,10 @@ module pe_lean_lane #(
   wire        rx_pop, rx_ctrl;
   wire [3:0]  rx_nbits, rx_flg;
 
-  wire        crc_req_unused;
+  wire        crc_req_unused, tx_oob_unused, tx_ctrl_unused;
   wire [3:0]  crc_fn_unused, crc_nbits_unused;
   wire [15:0] crc_wdata_unused;
-  wire        _unused = &{crc_req_unused, crc_fn_unused, crc_nbits_unused, crc_wdata_unused, phy_ev_pulse[7], 1'b0};
+  wire        _unused = &{crc_req_unused, tx_oob_unused, tx_ctrl_unused, crc_fn_unused, crc_nbits_unused, crc_wdata_unused, phy_ev_pulse[7], 1'b0};
 
   pe_core #(
       .LANE_ID(LANE_ID),
@@ -135,6 +135,9 @@ module pe_lean_lane #(
       .crc_nbits_o      (crc_nbits_unused),
       .crc_wdata_o      (crc_wdata_unused),
       .crc_rdata_i      (16'd0),
+      .crc_err_i        (1'b0),
+      .tx_oob_o         (tx_oob_unused),
+      .tx_ctrl_o        (tx_ctrl_unused),
       .trace_valid_o    (trace_valid_o),
       .trace_fn_o       (trace_fn_o),
       .trace_tag_o      (trace_tag_o),

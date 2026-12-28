@@ -80,6 +80,11 @@ module pe_core #(
     output wire [3:0]  crc_nbits_o,
     output wire [15:0] crc_wdata_o,
     input  wire [15:0] crc_rdata_i,
+    input  wire        crc_err_i,
+
+    // Heavy PHY TX OOB / CTRL strobes
+    output wire        tx_oob_o,
+    output wire        tx_ctrl_o,
 
     // Trace hook
     output wire        trace_valid_o,
@@ -144,6 +149,8 @@ module pe_core #(
 
   // Registered single-cycle pulse outputs
   reg        tx_push_q;
+  reg        tx_oob_q;
+  reg        tx_ctrl_q;
   reg [15:0] tx_data_q;
   reg [3:0]  tx_nbits_q;
   reg [3:0]  tx_flg_q;
@@ -671,8 +678,16 @@ module pe_core #(
             wb_en   = 1'b1;
             wb_idx  = ex_rd;
             wb_data = crc_rdata_i;
-            upd_z   = 1'b1;
-            next_z  = (crc_rdata_i == 16'd0);
+            if (ex_ir[9:6] == 4'd4) begin
+              // CRC CHECK: Z=1, ERR=0 on residue match; Z=0, ERR=1 on mismatch
+              upd_z    = 1'b1;
+              next_z   = !crc_err_i;
+              upd_err  = 1'b1;
+              next_err = crc_err_i;
+            end else begin
+              upd_z  = 1'b1;
+              next_z = (crc_rdata_i == 16'd0);
+            end
           end else begin
             upd_err  = 1'b1;
             next_err = 1'b1;
@@ -754,6 +769,8 @@ module pe_core #(
       skid_pc1_q    <= 8'd0;
 
       tx_push_q     <= 1'b0;
+      tx_oob_q      <= 1'b0;
+      tx_ctrl_q     <= 1'b0;
       tx_data_q     <= 16'd0;
       tx_nbits_q    <= 4'd0;
       tx_flg_q      <= 4'd0;
@@ -770,6 +787,8 @@ module pe_core #(
     end else begin
       // Clear single-cycle pulse outputs
       tx_push_q     <= 1'b0;
+      tx_oob_q      <= 1'b0;
+      tx_ctrl_q     <= 1'b0;
       rx_ctrl_q     <= 1'b0;
       trace_valid_q <= 1'b0;
 
@@ -827,10 +846,18 @@ module pe_core #(
                 tx_nbits_q <= ex_fn4;
                 tx_flg_q   <= ex_imm4;
                 tx_mode_q  <= ex_ir[9:8];
-              end else if (ex_ir[9:8] >= 2'd2) begin
-                tx_mode_q  <= ex_ir[9:8];
+              end else if (ex_ir[9:8] == 2'd2) begin
+                tx_oob_q   <= 1'b1;
+                tx_data_q  <= ex_rd_v;
                 tx_nbits_q <= ex_fn4;
                 tx_flg_q   <= ex_imm4;
+                tx_mode_q  <= 2'd2;
+              end else if (ex_ir[9:8] == 2'd3) begin
+                tx_ctrl_q  <= 1'b1;
+                tx_data_q  <= ex_rd_v;
+                tx_nbits_q <= ex_fn4;
+                tx_flg_q   <= ex_imm4;
+                tx_mode_q  <= 2'd3;
               end
             end
 
@@ -957,6 +984,8 @@ module pe_core #(
   assign pin_oe_o  = pin_oe_q;
 
   assign tx_push_o  = tx_push_q;
+  assign tx_oob_o   = tx_oob_q;
+  assign tx_ctrl_o  = tx_ctrl_q;
   assign tx_data_o  = tx_data_q;
   assign tx_nbits_o = tx_nbits_q;
   assign tx_flg_o   = tx_flg_q;
