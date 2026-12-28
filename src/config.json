@@ -1,14 +1,13 @@
 {
   "//": "LibreLane configuration for tt_um_vidhyarth05_wirecut (8x4, IHP SG13CMOS5L, 5x 256x16 SRAM)",
 
-  "PL_TARGET_DENSITY_PCT": 48,
-
   "//": "60 MHz target clock period (16.66 ns == 60.024 MHz).",
   "CLOCK_PERIOD": 16.66,
 
   "//": "Area-first synthesis (AREA 3 avoids ABC &fraig hang) & fanout/hold-buffer tuning.",
   "SYNTH_STRATEGY": "AREA 3",
   "SYNTH_SHARE_RESOURCES": false,
+  "EXTRA_EXCLUDED_CELLS": ["sg13cmos5l_IOPad*", "sg13cmos5l_Corner*", "sg13cmos5l_Filler*"],
   "MAX_FANOUT_CONSTRAINT": 16,
   "PL_RESIZER_HOLD_SLACK_MARGIN": 0.05,
   "GRT_RESIZER_HOLD_SLACK_MARGIN": 0.05,
