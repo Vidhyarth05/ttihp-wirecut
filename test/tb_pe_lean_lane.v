@@ -58,6 +58,8 @@ module tb_pe_lean_lane ();
       .trace_fn_o       (),
       .trace_tag_o      (),
       .trace_data_o     (),
+      .glitch_fire_o    (),
+      .glitch_mode_o    (),
       .dbg_pc_o         (dbg_pc),
       .dbg_r0_o         (dbg_r0),
       .dbg_r1_o         (dbg_r1),

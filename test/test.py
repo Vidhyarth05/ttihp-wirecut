@@ -192,3 +192,37 @@ async def test_mid_transaction_reset_recovery(dut):
     await spi_write(dut, 2, 0x00, 0xBEEF)
     assert await spi_read(dut, 2, 0x00) == 0xBEEF
     check_boot_mode_pins(dut)
+
+
+@cocotb.test()
+async def test_fullchip_pe2_boot_and_kill_smoke(dut):
+    """Compact GLS-ready full-chip smoke test: boot PE2 via SPI, drive uo[2], test KILL."""
+    cocotb.start_soon(Clock(dut.clk, CLK_PERIOD_NS, unit="ns").start())
+    await reset_and_boot(dut, boot_mode=1)
+
+    # Tiny pre-assembled demo_runaway_tx.asm program (avoids external import in CI GLS)
+    #   PIN_SET 0; PIN_OE 0,1; PIN_SET 2; PIN_OE 2,1; hold: PIN_SET 0; PIN_SET 2; JMP hold
+    prog = [0x3080, 0x3201, 0x30A0, 0x3221, 0x3080, 0x30A0, 0x9004]
+    for addr, word in enumerate(prog):
+        await spi_write(dut, 2, addr, word)
+
+    # Bank 5: enable KILL switch (addr 0x04 = 0x0001) and enable PE2 (addr 0x00 = 0x0004)
+    await spi_write(dut, 5, 0x04, 0x0001)
+    await spi_write(dut, 5, 0x00, 0x0004)
+
+    # Drop BOOT_MODE -> PE2 drives uo_out[2]=1 and uio_oe[4]=1
+    dut.ui_in.value = pack_ui(boot_mode=0, sclk=0, cs_n=1, mosi=0)
+    await ClockCycles(dut.clk, 30)
+    assert ((dut.uo_out.value.to_unsigned() >> 2) & 1) == 1, "PE2 failed to drive uo_out[2]=1"
+    assert ((dut.uio_oe.value.to_unsigned() >> 4) & 1) == 1, "PE2 failed to drive uio_oe[4]=1"
+
+    # Assert KILL (ui_in[6]=1) -> cuts uo_out and uio_oe to 0 and latches
+    dut.ui_in.value = 1 << 6
+    await ClockCycles(dut.clk, 6)
+    assert dut.uo_out.value.to_unsigned() == 0x00, f"KILL failed on uo_out: {dut.uo_out.value}"
+    assert dut.uio_oe.value.to_unsigned() == 0x00, f"KILL failed on uio_oe: {dut.uio_oe.value}"
+
+    dut.ui_in.value = 0x00
+    await ClockCycles(dut.clk, 16)
+    assert dut.uo_out.value.to_unsigned() == 0x00, "KILL did not stay latched"
+    assert dut.uio_oe.value.to_unsigned() == 0x00, "KILL uio_oe did not stay latched"

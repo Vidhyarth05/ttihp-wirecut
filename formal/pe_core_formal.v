@@ -93,6 +93,8 @@ module pe_core_formal (
       .trace_fn_o       (),
       .trace_tag_o      (),
       .trace_data_o     (),
+      .glitch_fire_o    (),
+      .glitch_mode_o    (),
       .dbg_pc_o         (dbg_pc),
       .dbg_r0_o         (),
       .dbg_r1_o         (),

@@ -1,9 +1,9 @@
 # Tiny Tapeout project information
 project:
-  title:        "WireCut Protocol Emulator (Phase 0 SRAM Flow Proof)"
+  title:        "WireCut Protocol Emulator (4-Lane 130nm ASIC)"
   author:       "Vidhyarth05"
   discord:      ""
-  description:  "8x4 IHP SG13CMOS5L multi-SRAM protocol emulator ASIC — Phase 0 5-SRAM PDN/LVS/timing smoke shell"
+  description:  "8x4 IHP SG13CMOS5L 60 MHz 4-lane programmable protocol fabric (2 Heavy + 2 Lean PEs, 5x 256x16 SRAM, cut-through crossbar, telemetry, TX guard)"
   language:     "Verilog"
   clock_hz:     60000000
 
@@ -17,39 +17,51 @@ project:
   source_files:
     - "project.v"
     - "host_spi_loader.v"
+    - "pe_core.v"
+    - "lean_phy.v"
+    - "pe_lean_lane.v"
+    - "bit_stuffer.v"
+    - "wire_codec.v"
+    - "spec_tx_ctrl.v"
+    - "crc_engine.v"
+    - "heavy_phy.v"
+    - "pe_heavy_lane.v"
+    - "cutthrough_xbar.v"
+    - "trace_ctrl.v"
+    - "tx_guard.v"
     - "sram_bb.v"
 
 # The pinout of your project. Leave unused pins blank. DO NOT delete or add any pins.
 pinout:
   # Inputs
-  ui[0]: "SPI_SCLK (BOOT_MODE=1)"
-  ui[1]: "SPI_CS_N (BOOT_MODE=1)"
-  ui[2]: "SPI_MOSI (BOOT_MODE=1)"
-  ui[3]: ""
-  ui[4]: ""
-  ui[5]: ""
-  ui[6]: ""
+  ui[0]: "SPI_SCLK (BOOT=1) / PE0_IN0"
+  ui[1]: "SPI_CS_N (BOOT=1) / PE0_IN1"
+  ui[2]: "SPI_MOSI (BOOT=1) / PE1_IN0"
+  ui[3]: "PE1_IN1"
+  ui[4]: "PE2_IN0 / PE3_IN0"
+  ui[5]: "PE2_IN1 / PE3_IN1"
+  ui[6]: "TX_KILL"
   ui[7]: "BOOT_MODE"
 
   # Outputs
-  uo[0]: "SPI_MISO (BOOT_MODE=1)"
-  uo[1]: ""
-  uo[2]: ""
-  uo[3]: ""
-  uo[4]: ""
-  uo[5]: ""
-  uo[6]: ""
-  uo[7]: ""
+  uo[0]: "SPI_MISO (BOOT=1) / PE0_OUT0"
+  uo[1]: "PE1_OUT0"
+  uo[2]: "PE2_OUT0"
+  uo[3]: "PE3_OUT0"
+  uo[4]: "PE0_OUT1"
+  uo[5]: "PE1_OUT1"
+  uo[6]: "PE2_OUT1"
+  uo[7]: "PE3_OUT1"
 
   # Bidirectional pins
-  uio[0]: ""
-  uio[1]: ""
-  uio[2]: ""
-  uio[3]: ""
-  uio[4]: ""
-  uio[5]: ""
-  uio[6]: ""
-  uio[7]: ""
+  uio[0]: "PE0_IO2"
+  uio[1]: "PE0_IO3"
+  uio[2]: "PE1_IO2"
+  uio[3]: "PE1_IO3"
+  uio[4]: "PE2_IO2"
+  uio[5]: "PE2_IO3"
+  uio[6]: "PE3_IO2"
+  uio[7]: "PE3_IO3"
 
 # Do not change!
 yaml_version: 6

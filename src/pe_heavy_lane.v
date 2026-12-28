@@ -51,6 +51,10 @@ module pe_heavy_lane #(
     output wire [1:0]  trace_tag_o,
     output wire [15:0] trace_data_o,
 
+    // Inline glitch trigger outputs
+    output wire        glitch_fire_o,
+    output wire [1:0]  glitch_mode_o,
+
     // Debug status outputs
     output wire [7:0]  dbg_pc_o,
     output wire [15:0] dbg_r0_o,
@@ -146,6 +150,8 @@ module pe_heavy_lane #(
       .trace_fn_o       (trace_fn_o),
       .trace_tag_o      (trace_tag_o),
       .trace_data_o     (trace_data_o),
+      .glitch_fire_o    (glitch_fire_o),
+      .glitch_mode_o    (glitch_mode_o),
       .dbg_pc_o         (dbg_pc_o),
       .dbg_r0_o         (dbg_r0_o),
       .dbg_r1_o         (dbg_r1_o),

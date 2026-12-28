@@ -44,7 +44,13 @@ module host_spi_loader (
     input  wire [15:0] sram_dout1_i,
     input  wire [15:0] sram_dout2_i,
     input  wire [15:0] sram_dout3_i,
-    input  wire [15:0] sram_dout4_i
+    input  wire [15:0] sram_dout4_i,
+
+    // Bank 5 boot-locked global config register interface (active only while boot_mode_sync==1)
+    output wire        cfg_wr_o,
+    output wire [3:0]  cfg_addr_o,
+    output wire [15:0] cfg_wdata_o,
+    input  wire [15:0] cfg_rdata_i
 );
 
   // Command opcodes
@@ -126,10 +132,13 @@ module host_spi_loader (
   reg [7:0]  sram_addr_q;
   reg [15:0] sram_din_q;
   reg [15:0] sram_bm_q;
+  reg        cfg_wr_q;
+  reg [3:0]  cfg_addr_q;
+  reg [15:0] cfg_wdata_q;
 
   wire [7:0] rx_byte = {rx_shift, mosi_sync};
 
-  // Selected SRAM read data mux
+  // Selected SRAM / Bank 5 config read data mux
   reg [15:0] sram_dout_mux;
   always @(*) begin
     case (bank_q)
@@ -138,6 +147,7 @@ module host_spi_loader (
       3'd2:    sram_dout_mux = sram_dout2_i;
       3'd3:    sram_dout_mux = sram_dout3_i;
       3'd4:    sram_dout_mux = sram_dout4_i;
+      3'd5:    sram_dout_mux = cfg_rdata_i;
       default: sram_dout_mux = 16'h0000;
     endcase
   end
@@ -161,11 +171,15 @@ module host_spi_loader (
       sram_addr_q  <= 8'd0;
       sram_din_q   <= 16'd0;
       sram_bm_q    <= 16'd0;
+      cfg_wr_q     <= 1'b0;
+      cfg_addr_q   <= 4'd0;
+      cfg_wdata_q  <= 16'd0;
     end else begin
-      // Default: single-cycle SRAM enable/write/read pulses
+      // Default: single-cycle SRAM and Bank-5 config write pulses
       sram_men_q <= 5'b00000;
       sram_wen_q <= 1'b0;
       sram_ren_q <= 1'b0;
+      cfg_wr_q   <= 1'b0;
 
       // Read data capture pipeline:
       //   rd_pipe[0]: SRAM samples MEN/REN/ADDR on this edge
@@ -214,7 +228,7 @@ module host_spi_loader (
 
               ST_WR_BANK: begin
                 bank_q       <= rx_byte[2:0];
-                bank_valid_q <= (rx_byte <= 8'd4);
+                bank_valid_q <= (rx_byte <= 8'd5);
                 state        <= ST_WR_ADDR;
               end
 
@@ -230,26 +244,33 @@ module host_spi_loader (
 
               ST_WR_LO: begin
                 if (bank_valid_q) begin
-                  sram_men_q  <= (5'b00001 << bank_q);
-                  sram_wen_q  <= 1'b1;
-                  sram_ren_q  <= 1'b0;
-                  sram_addr_q <= addr_q;
-                  sram_din_q  <= {data_hi_q, rx_byte};
-                  sram_bm_q   <= 16'hFFFF;
+                  if (bank_q <= 3'd4) begin
+                    sram_men_q  <= (5'b00001 << bank_q);
+                    sram_wen_q  <= 1'b1;
+                    sram_ren_q  <= 1'b0;
+                    sram_addr_q <= addr_q;
+                    sram_din_q  <= {data_hi_q, rx_byte};
+                    sram_bm_q   <= 16'hFFFF;
+                  end else if (bank_q == 3'd5) begin
+                    cfg_wr_q    <= 1'b1;
+                    cfg_addr_q  <= addr_q[3:0];
+                    cfg_wdata_q <= {data_hi_q, rx_byte};
+                  end
                 end
                 state <= ST_DONE;
               end
 
               ST_RD_BANK: begin
                 bank_q       <= rx_byte[2:0];
-                bank_valid_q <= (rx_byte <= 8'd4);
+                bank_valid_q <= (rx_byte <= 8'd5);
                 state        <= ST_RD_ADDR;
               end
 
               ST_RD_ADDR: begin
-                addr_q  <= rx_byte;
-                rd_pipe <= 2'b01;
-                if (bank_valid_q) begin
+                addr_q     <= rx_byte;
+                cfg_addr_q <= rx_byte[3:0];
+                rd_pipe    <= 2'b01;
+                if (bank_valid_q && (bank_q <= 3'd4)) begin
                   sram_men_q  <= (5'b00001 << bank_q);
                   sram_wen_q  <= 1'b0;
                   sram_ren_q  <= 1'b1;
@@ -296,6 +317,9 @@ module host_spi_loader (
   assign sram_addr_o = sram_addr_q;
   assign sram_din_o  = sram_din_q;
   assign sram_bm_o   = sram_bm_q;
+  assign cfg_wr_o    = cfg_wr_q;
+  assign cfg_addr_o  = cfg_addr_q;
+  assign cfg_wdata_o = cfg_wdata_q;
 
 `ifdef FORMAL
   reg [2:0] f_valid = 3'b000;

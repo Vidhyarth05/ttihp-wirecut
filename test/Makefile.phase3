@@ -1,0 +1,17 @@
+# Phase 3 Full-Chip Flagship Demo Suite Makefile (booted over real SPI pins)
+SIM ?= icarus
+TOPLEVEL_LANG ?= verilog
+SRC_DIR = $(PWD)/../src
+PROJECT_SOURCES = project.v host_spi_loader.v pe_core.v lean_phy.v pe_lean_lane.v \
+                  bit_stuffer.v wire_codec.v spec_tx_ctrl.v crc_engine.v heavy_phy.v \
+                  pe_heavy_lane.v cutthrough_xbar.v trace_ctrl.v tx_guard.v sram_bb.v
+
+SRAM_MODEL = $(PWD)/sram_model/RM_IHPSG13_1P_256x16_c2_bm_bist.v \
+             $(PWD)/sram_model/RM_IHPSG13_1P_core_behavioral_bm_bist.v
+VERILOG_SOURCES = $(SRAM_MODEL) $(addprefix $(SRC_DIR)/,$(PROJECT_SOURCES)) $(PWD)/tb.v
+COMPILE_ARGS += -DFUNCTIONAL -DSIM -I$(SRC_DIR)
+TOPLEVEL = tb
+COCOTB_TEST_MODULES = test_fullchip
+SIM_BUILD = sim_build/fullchip
+
+include $(shell cocotb-config --makefiles)/Makefile.sim

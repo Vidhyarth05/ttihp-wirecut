@@ -92,6 +92,10 @@ module pe_core #(
     output wire [1:0]  trace_tag_o,
     output wire [15:0] trace_data_o,
 
+    // Inline glitch trigger outputs (OP_PIN GLITCH_ARM / GLITCH_FIRE)
+    output wire        glitch_fire_o,
+    output wire [1:0]  glitch_mode_o,
+
     // Status / debug observation ports
     output wire [7:0]  dbg_pc_o,
     output wire [15:0] dbg_r0_o,
@@ -164,6 +168,9 @@ module pe_core #(
   reg [3:0]  trace_fn_q;
   reg [1:0]  trace_tag_q;
   reg [15:0] trace_data_q;
+  reg        glitch_armed_q;
+  reg        glitch_fire_q;
+  reg [1:0]  glitch_mode_q;
 
   // Helper: read register by 2-bit index
   function [15:0] get_reg;
@@ -784,6 +791,9 @@ module pe_core #(
       trace_fn_q    <= 4'd0;
       trace_tag_q   <= 2'd0;
       trace_data_q  <= 16'd0;
+      glitch_armed_q <= 1'b0;
+      glitch_fire_q  <= 1'b0;
+      glitch_mode_q  <= 2'd0;
     end else begin
       // Clear single-cycle pulse outputs
       tx_push_q     <= 1'b0;
@@ -791,6 +801,7 @@ module pe_core #(
       tx_ctrl_q     <= 1'b0;
       rx_ctrl_q     <= 1'b0;
       trace_valid_q <= 1'b0;
+      glitch_fire_q <= 1'b0;
 
       if (!halted_q) begin
         if (delay_active) begin
@@ -835,6 +846,19 @@ module pe_core #(
                 3'd3: pin_out_q <= pin_out_q ^ pin_bit;
                 3'd4: pin_oe_q  <= ex_imm4[0] ? (pin_oe_q | pin_bit) : (pin_oe_q & ~pin_bit);
                 3'd5: pin_out_q <= ex_imm4[0] ? (pin_out_q | pin_bit) : (pin_out_q & ~pin_bit);
+                3'd6: begin
+                  glitch_armed_q <= 1'b1;
+                  glitch_mode_q  <= ex_imm4[1:0];
+                end
+                3'd7: begin
+                  if (glitch_armed_q || (ex_imm4[1:0] != 2'd0)) begin
+                    glitch_fire_q  <= 1'b1;
+                    glitch_armed_q <= 1'b0;
+                    if (ex_imm4[1:0] != 2'd0) begin
+                      glitch_mode_q <= ex_imm4[1:0];
+                    end
+                  end
+                end
                 default: begin end
               endcase
             end
@@ -1000,6 +1024,8 @@ module pe_core #(
   assign trace_fn_o    = trace_fn_q;
   assign trace_tag_o   = trace_tag_q;
   assign trace_data_o  = trace_data_q;
+  assign glitch_fire_o = glitch_fire_q;
+  assign glitch_mode_o = glitch_mode_q;
 
   assign dbg_pc_o     = pc_q;
   assign dbg_r0_o     = r0_q;
