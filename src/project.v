@@ -153,8 +153,24 @@ module tt_um_vidhyarth05_wirecut (
   wire pe2_rst_n = rst_n && !boot_mode_sync && lane_en[2];
   wire pe3_rst_n = rst_n && !boot_mode_sync && lane_en[3];
 
+  // Explicit dummy sink wires for unused debug/trace/ext-CSR outputs (keeps Verilator -Wall clean)
+  wire [3:0]  pe0_tfn_u, pe1_tfn_u, pe2_tfn_u, pe3_tfn_u;
+  wire [1:0]  pe0_ttag_u, pe1_ttag_u, pe2_ttag_u, pe3_ttag_u;
+  wire [15:0] pe0_tdat_u, pe1_tdat_u, pe2_tdat_u, pe3_tdat_u;
+  wire [7:0]  pe0_dpc_u, pe1_dpc_u, pe2_dpc_u, pe3_dpc_u;
+  wire [15:0] pe0_dr0_u, pe0_dr1_u, pe0_dr2_u, pe0_dr3_u;
+  wire [15:0] pe1_dr0_u, pe1_dr1_u, pe1_dr2_u, pe1_dr3_u;
+  wire [15:0] pe2_dr0_u, pe2_dr1_u, pe2_dr2_u, pe2_dr3_u;
+  wire [15:0] pe3_dr0_u, pe3_dr1_u, pe3_dr2_u, pe3_dr3_u;
+  wire [3:0]  pe0_dflg_u, pe1_dflg_u, pe2_dflg_u, pe3_dflg_u;
+  wire [2:0]  pe0_dsp_u, pe1_dsp_u, pe2_dsp_u, pe3_dsp_u;
+  wire        pe0_dhlt_u, pe1_dhlt_u, pe2_dhlt_u, pe3_dhlt_u;
+  wire        pe2_ecreq_u, pe2_ecwr_u, pe3_ecreq_u, pe3_ecwr_u;
+  wire [7:0]  pe2_ecaddr_u, pe3_ecaddr_u;
+  wire [15:0] pe2_ecwdat_u, pe3_ecwdat_u;
+
   // ---- 4 Protocol Engine Lanes ----
-  pe_heavy_lane #(.LANE_ID(16'd0)) u_pe0 (
+  pe_heavy_lane #(.LANE_ID(16'd0), .ENABLE_TRACE_DATA(1'b0)) u_pe0 (
       .clk               (clk),
       .rst_n             (pe0_rst_n),
       .imem_addr_o       (pe0_imem_addr),
@@ -180,22 +196,22 @@ module tt_um_vidhyarth05_wirecut (
       .spec_commit_o     (pe0_spec_commit_o),
       .spec_poison_o     (pe0_spec_poison_o),
       .trace_valid_o     (lane_trace_valid[0]),
-      .trace_fn_o        (),
-      .trace_tag_o       (),
-      .trace_data_o      (),
+      .trace_fn_o        (pe0_tfn_u),
+      .trace_tag_o       (pe0_ttag_u),
+      .trace_data_o      (pe0_tdat_u),
       .glitch_fire_o     (lane_glitch_fire[0]),
       .glitch_mode_o     (pe0_glitch_mode),
-      .dbg_pc_o          (),
-      .dbg_r0_o          (),
-      .dbg_r1_o          (),
-      .dbg_r2_o          (),
-      .dbg_r3_o          (),
-      .dbg_flags_o       (),
-      .dbg_sp_o          (),
-      .dbg_halted_o      ()
+      .dbg_pc_o          (pe0_dpc_u),
+      .dbg_r0_o          (pe0_dr0_u),
+      .dbg_r1_o          (pe0_dr1_u),
+      .dbg_r2_o          (pe0_dr2_u),
+      .dbg_r3_o          (pe0_dr3_u),
+      .dbg_flags_o       (pe0_dflg_u),
+      .dbg_sp_o          (pe0_dsp_u),
+      .dbg_halted_o      (pe0_dhlt_u)
   );
 
-  pe_heavy_lane #(.LANE_ID(16'd1)) u_pe1 (
+  pe_heavy_lane #(.LANE_ID(16'd1), .ENABLE_TRACE_DATA(1'b0)) u_pe1 (
       .clk               (clk),
       .rst_n             (pe1_rst_n),
       .imem_addr_o       (pe1_imem_addr),
@@ -221,22 +237,22 @@ module tt_um_vidhyarth05_wirecut (
       .spec_commit_o     (pe1_spec_commit_o),
       .spec_poison_o     (pe1_spec_poison_o),
       .trace_valid_o     (lane_trace_valid[1]),
-      .trace_fn_o        (),
-      .trace_tag_o       (),
-      .trace_data_o      (),
+      .trace_fn_o        (pe1_tfn_u),
+      .trace_tag_o       (pe1_ttag_u),
+      .trace_data_o      (pe1_tdat_u),
       .glitch_fire_o     (lane_glitch_fire[1]),
       .glitch_mode_o     (pe1_glitch_mode),
-      .dbg_pc_o          (),
-      .dbg_r0_o          (),
-      .dbg_r1_o          (),
-      .dbg_r2_o          (),
-      .dbg_r3_o          (),
-      .dbg_flags_o       (),
-      .dbg_sp_o          (),
-      .dbg_halted_o      ()
+      .dbg_pc_o          (pe1_dpc_u),
+      .dbg_r0_o          (pe1_dr0_u),
+      .dbg_r1_o          (pe1_dr1_u),
+      .dbg_r2_o          (pe1_dr2_u),
+      .dbg_r3_o          (pe1_dr3_u),
+      .dbg_flags_o       (pe1_dflg_u),
+      .dbg_sp_o          (pe1_dsp_u),
+      .dbg_halted_o      (pe1_dhlt_u)
   );
 
-  pe_lean_lane #(.LANE_ID(16'd2)) u_pe2 (
+  pe_lean_lane #(.LANE_ID(16'd2), .ENABLE_TRACE_DATA(1'b0)) u_pe2 (
       .clk              (clk),
       .rst_n            (pe2_rst_n),
       .imem_addr_o      (pe2_imem_addr),
@@ -245,10 +261,10 @@ module tt_um_vidhyarth05_wirecut (
       .pin_in_i         (pe2_pin_in),
       .pin_out_o        (pe2_pin_out),
       .pin_oe_o         (pe2_pin_oe),
-      .ext_csr_req_o    (),
-      .ext_csr_wr_o     (),
-      .ext_csr_addr_o   (),
-      .ext_csr_wdata_o  (),
+      .ext_csr_req_o    (pe2_ecreq_u),
+      .ext_csr_wr_o     (pe2_ecwr_u),
+      .ext_csr_addr_o   (pe2_ecaddr_u),
+      .ext_csr_wdata_o  (pe2_ecwdat_u),
       .ext_csr_rdata_i  (16'd0),
       .xfer_req_o       (pe2_xfer_req),
       .xfer_op_o        (pe2_xfer_op),
@@ -261,22 +277,22 @@ module tt_um_vidhyarth05_wirecut (
       .barrier_release_i(1'b1),
       .xtrig_i          (xtrig[2]),
       .trace_valid_o    (lane_trace_valid[2]),
-      .trace_fn_o       (),
-      .trace_tag_o      (),
-      .trace_data_o     (),
+      .trace_fn_o       (pe2_tfn_u),
+      .trace_tag_o      (pe2_ttag_u),
+      .trace_data_o     (pe2_tdat_u),
       .glitch_fire_o    (lane_glitch_fire[2]),
       .glitch_mode_o    (pe2_glitch_mode),
-      .dbg_pc_o         (),
-      .dbg_r0_o         (),
-      .dbg_r1_o         (),
-      .dbg_r2_o         (),
-      .dbg_r3_o         (),
-      .dbg_flags_o      (),
-      .dbg_sp_o         (),
-      .dbg_halted_o     ()
+      .dbg_pc_o         (pe2_dpc_u),
+      .dbg_r0_o         (pe2_dr0_u),
+      .dbg_r1_o         (pe2_dr1_u),
+      .dbg_r2_o         (pe2_dr2_u),
+      .dbg_r3_o         (pe2_dr3_u),
+      .dbg_flags_o      (pe2_dflg_u),
+      .dbg_sp_o         (pe2_dsp_u),
+      .dbg_halted_o     (pe2_dhlt_u)
   );
 
-  pe_lean_lane #(.LANE_ID(16'd3)) u_pe3 (
+  pe_lean_lane #(.LANE_ID(16'd3), .ENABLE_TRACE_DATA(1'b0)) u_pe3 (
       .clk              (clk),
       .rst_n            (pe3_rst_n),
       .imem_addr_o      (pe3_imem_addr),
@@ -285,10 +301,10 @@ module tt_um_vidhyarth05_wirecut (
       .pin_in_i         (pe3_pin_in),
       .pin_out_o        (pe3_pin_out),
       .pin_oe_o         (pe3_pin_oe),
-      .ext_csr_req_o    (),
-      .ext_csr_wr_o     (),
-      .ext_csr_addr_o   (),
-      .ext_csr_wdata_o  (),
+      .ext_csr_req_o    (pe3_ecreq_u),
+      .ext_csr_wr_o     (pe3_ecwr_u),
+      .ext_csr_addr_o   (pe3_ecaddr_u),
+      .ext_csr_wdata_o  (pe3_ecwdat_u),
       .ext_csr_rdata_i  (16'd0),
       .xfer_req_o       (pe3_xfer_req),
       .xfer_op_o        (pe3_xfer_op),
@@ -301,19 +317,19 @@ module tt_um_vidhyarth05_wirecut (
       .barrier_release_i(1'b1),
       .xtrig_i          (xtrig[3]),
       .trace_valid_o    (lane_trace_valid[3]),
-      .trace_fn_o       (),
-      .trace_tag_o      (),
-      .trace_data_o     (),
+      .trace_fn_o       (pe3_tfn_u),
+      .trace_tag_o      (pe3_ttag_u),
+      .trace_data_o     (pe3_tdat_u),
       .glitch_fire_o    (lane_glitch_fire[3]),
       .glitch_mode_o    (pe3_glitch_mode),
-      .dbg_pc_o         (),
-      .dbg_r0_o         (),
-      .dbg_r1_o         (),
-      .dbg_r2_o         (),
-      .dbg_r3_o         (),
-      .dbg_flags_o      (),
-      .dbg_sp_o         (),
-      .dbg_halted_o     ()
+      .dbg_pc_o         (pe3_dpc_u),
+      .dbg_r0_o         (pe3_dr0_u),
+      .dbg_r1_o         (pe3_dr1_u),
+      .dbg_r2_o         (pe3_dr2_u),
+      .dbg_r3_o         (pe3_dr3_u),
+      .dbg_flags_o      (pe3_dflg_u),
+      .dbg_sp_o         (pe3_dsp_u),
+      .dbg_halted_o     (pe3_dhlt_u)
   );
 
   // ---- 1-Cycle Cut-Through Crossbar & Inline MitM Glitcher ----
@@ -591,9 +607,22 @@ module tt_um_vidhyarth05_wirecut (
       .A_BIST_BM  (16'd0)
   );
 
-  // Tie off unused signals cleanly for Verilator -Wall
+  // Tie off unused signals cleanly for Verilator -Wall (no PINCONNECTEMPTY)
   wire _unused = &{ena, loader_uio_oe_unused, lane_gated_unused,
-                   pe0_imem_wen, pe1_imem_wen, pe2_imem_wen, pe3_imem_wen, 1'b0};
+                   pe0_imem_wen, pe1_imem_wen, pe2_imem_wen, pe3_imem_wen,
+                   pe0_tfn_u, pe1_tfn_u, pe2_tfn_u, pe3_tfn_u,
+                   pe0_ttag_u, pe1_ttag_u, pe2_ttag_u, pe3_ttag_u,
+                   pe0_tdat_u, pe1_tdat_u, pe2_tdat_u, pe3_tdat_u,
+                   pe0_dpc_u, pe1_dpc_u, pe2_dpc_u, pe3_dpc_u,
+                   pe0_dr0_u, pe0_dr1_u, pe0_dr2_u, pe0_dr3_u,
+                   pe1_dr0_u, pe1_dr1_u, pe1_dr2_u, pe1_dr3_u,
+                   pe2_dr0_u, pe2_dr1_u, pe2_dr2_u, pe2_dr3_u,
+                   pe3_dr0_u, pe3_dr1_u, pe3_dr2_u, pe3_dr3_u,
+                   pe0_dflg_u, pe1_dflg_u, pe2_dflg_u, pe3_dflg_u,
+                   pe0_dsp_u, pe1_dsp_u, pe2_dsp_u, pe3_dsp_u,
+                   pe0_dhlt_u, pe1_dhlt_u, pe2_dhlt_u, pe3_dhlt_u,
+                   pe2_ecreq_u, pe2_ecwr_u, pe3_ecreq_u, pe3_ecwr_u,
+                   pe2_ecaddr_u, pe3_ecaddr_u, pe2_ecwdat_u, pe3_ecwdat_u, 1'b0};
 
 `ifdef FORMAL
   reg f_top_past = 1'b0;

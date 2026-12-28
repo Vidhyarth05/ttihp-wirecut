@@ -182,21 +182,25 @@ module lean_phy (
   wire uart_rx_in  = loopback ? tx_out_q : pin_s2_q[1];
   wire spi_miso_in = loopback ? tx_out_q : pin_s2_q[2];
 
-  // Pre-aligned MSB TX word so MSB-first always shifts out of bit [15]
-  wire [15:0] tx_aligned = tx_head_msb ? (tx_head_data << (4'd15 - tx_head_nb)) : tx_head_data;
+  // Shared 16-bit right shifter across SPI RX and UART RX (mutually exclusive modes)
   wire        tx_push_msb = (pin_mode == MODE_SPI) ? !lsb_first : tx_flg_i[0];
+  wire [15:0] tx_aligned  = tx_head_msb ? (tx_head_data << (4'd15 - tx_head_nb)) : tx_head_data;
 
   // Combinational RX FIFO push decode (avoids blocking assignments in clocked block)
   wire spi_rx_done = (tx_state_q != TX_IDLE) && (tx_div_q == 16'd0)
                   && (pin_mode == MODE_SPI) && spi_half_q && (tx_bits_rem_q == 5'd1);
-  wire [15:0] spi_rx_full = tx_msb_q ? (cpha ? {spi_rx_shift_q[14:0], spi_miso_in} : spi_rx_shift_q)
-                                     : ((cpha ? {spi_miso_in, spi_rx_shift_q[15:1]} : spi_rx_shift_q) >> (4'd15 - tx_nb_idx_q));
+  wire urx_done    = (pin_mode == MODE_UART) && rx_en && (urx_state_q == URX_STOP) && (urx_div_q == 16'd0);
 
-  wire urx_done = (pin_mode == MODE_UART) && rx_en && (urx_state_q == URX_STOP) && (urx_div_q == 16'd0);
-  wire [15:0] urx_val = urx_msb_q ? urx_shift_q : (urx_shift_q >> (4'd15 - urx_nbits_q));
+  wire [15:0] spi_rx_pre = cpha ? (tx_msb_q ? {spi_rx_shift_q[14:0], spi_miso_in}
+                                            : {spi_miso_in, spi_rx_shift_q[15:1]})
+                                : spi_rx_shift_q;
+  wire [15:0] rx_sh_in   = spi_rx_done ? spi_rx_pre  : urx_shift_q;
+  wire [3:0]  rx_sh_nb   = spi_rx_done ? tx_nb_idx_q : urx_nbits_q;
+  wire [15:0] rx_sh_out  = rx_sh_in >> (4'd15 - rx_sh_nb);
 
   wire        rx_push_en  = spi_rx_done || urx_done;
-  wire [15:0] rx_push_val = spi_rx_done ? spi_rx_full : urx_val;
+  wire [15:0] rx_push_val = spi_rx_done ? (tx_msb_q  ? spi_rx_pre  : rx_sh_out)
+                                        : (urx_msb_q ? urx_shift_q : rx_sh_out);
   wire        rx_do_push  = rx_push_en && (rx_cnt_q < 3'd4);
 
   always @(posedge clk) begin

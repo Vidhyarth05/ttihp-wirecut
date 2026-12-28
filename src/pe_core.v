@@ -19,8 +19,9 @@
 //   - Base CSRs 0x00..0x08 + external CSR / XFER / CRC / TRACE ports.
 
 module pe_core #(
-    parameter [15:0] LANE_ID = 16'd0,
-    parameter        HAS_CRC = 1'b0
+    parameter [15:0] LANE_ID           = 16'd0,
+    parameter        HAS_CRC           = 1'b0,
+    parameter        ENABLE_TRACE_DATA = 1'b1
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -142,14 +143,14 @@ module pe_core #(
   reg [7:0]  pin_oe_q;
   reg [7:0]  ev_stat_q;
 
-  // Pipeline & 2-entry skid queue
+  // Pipeline & 1-entry skid register (sufficient: fetch_en stops whenever skid holds a word)
   reg [7:0]  pc_q;
   reg        fe_valid_q;
   reg [7:0]  fe_pc_q;
 
-  reg [1:0]  skid_cnt_q;
-  reg [15:0] skid_ir0_q, skid_ir1_q;
-  reg [7:0]  skid_pc0_q, skid_pc1_q;
+  reg        skid_valid_q;
+  reg [15:0] skid_ir_q;
+  reg [7:0]  skid_pc_q;
 
   // Registered single-cycle pulse outputs
   reg        tx_push_q;
@@ -186,6 +187,15 @@ module pe_core #(
     end
   endfunction
 
+  // Helper: bit-reverse 16 bits (pure wire permutation, zero logic gates)
+  function [15:0] bitrev16;
+    input [15:0] v;
+    begin
+      bitrev16 = {v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7],
+                  v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]};
+    end
+  endfunction
+
   // Helper: bit-reverse low 8 bits
   function [15:0] bitrev8;
     input [7:0] v;
@@ -195,14 +205,15 @@ module pe_core #(
   endfunction
 
   // Effective event status vector (live RX_RDY / TX_RDY / TIMER_Z OR latched events)
+  wire timer_is_zero = (timer_q == 16'd0);
   wire [7:0] ev_now = ev_stat_q
-                    | {1'b0, (timer_q == 16'd0), 4'b0000, tx_rdy_i, rx_rdy_i};
+                    | {1'b0, timer_is_zero, 4'b0000, tx_rdy_i, rx_rdy_i};
 
-  // Select execute candidate (skid head has priority over arriving SRAM word)
-  wire        ex_from_skid = (skid_cnt_q != 2'd0);
+  // Select execute candidate (skid register has priority over arriving SRAM word)
+  wire        ex_from_skid = skid_valid_q;
   wire        ex_avail     = ex_from_skid ? 1'b1 : fe_valid_q;
-  wire [15:0] ex_ir        = ex_from_skid ? skid_ir0_q : imem_rdata_i;
-  wire [7:0]  ex_pc        = ex_from_skid ? skid_pc0_q : fe_pc_q;
+  wire [15:0] ex_ir        = ex_from_skid ? skid_ir_q : imem_rdata_i;
+  wire [7:0]  ex_pc        = ex_from_skid ? skid_pc_q : fe_pc_q;
 
   wire [3:0]  ex_op    = ex_ir[15:12];
   wire [1:0]  ex_rd    = ex_ir[11:10];
@@ -210,7 +221,9 @@ module pe_core #(
   wire [3:0]  ex_fn4   = ex_ir[7:4];
   wire [3:0]  ex_imm4  = ex_ir[3:0];
   wire [7:0]  ex_imm8  = ex_ir[7:0];
-  wire [15:0] ex_rd_v  = get_reg(ex_rd, r0_q, r1_q, r2_q, r3_q);
+  // Share ex_rd_v read port with OP_SYS TIMER_LD (which encodes reg in imm4[1:0])
+  wire [1:0]  ex_rd_mux_idx = (ex_op == OP_SYS) ? ex_imm4[1:0] : ex_rd;
+  wire [15:0] ex_rd_v  = get_reg(ex_rd_mux_idx, r0_q, r1_q, r2_q, r3_q);
   wire [15:0] ex_rs_v  = get_reg(ex_rs, r0_q, r1_q, r2_q, r3_q);
 
   // Stall detection
@@ -236,7 +249,7 @@ module pe_core #(
           end
         end
         OP_WAIT_EV: begin
-          if (((ev_now & ex_ir[11:4]) == 8'd0) && !(ex_ir[3] && (timer_q == 16'd0))) begin
+          if (((ev_now & ex_ir[11:4]) == 8'd0) && !(ex_ir[3] && timer_is_zero)) begin
             ex_self_stall = 1'b1;
           end
         end
@@ -254,21 +267,25 @@ module pe_core #(
 
   wire ex_retire = !halted_q && !delay_active && ex_avail && !ex_self_stall;
 
-  // Base CSR read mux
+  // Base CSR read mux (compact 4-bit decode when ex_imm8[7:4] == 0)
+  wire csr_is_base = (ex_imm8[7:4] == 4'h0) && (ex_imm8[3:0] <= 4'h8);
   reg [15:0] csr_rdata;
   always @(*) begin
-    case (ex_imm8)
-      8'h00:   csr_rdata = {12'd0, match_q, err_q, c_q, z_q};
-      8'h01:   csr_rdata = clk_div_q;
-      8'h02:   csr_rdata = phy_cfg_q;
-      8'h03:   csr_rdata = {8'd0, pin_in_i};
-      8'h04:   csr_rdata = {8'd0, pin_out_q};
-      8'h05:   csr_rdata = {8'd0, pin_oe_q};
-      8'h06:   csr_rdata = {8'd0, ev_now};
-      8'h07:   csr_rdata = {tx_busy_i, rx_busy_i, 2'b00, rx_cnt_i, 4'b0000, tx_cnt_i};
-      8'h08:   csr_rdata = LANE_ID;
-      default: csr_rdata = ext_csr_rdata_i;
-    endcase
+    if (csr_is_base) begin
+      case (ex_imm8[3:0])
+        4'h0:    csr_rdata = {12'd0, match_q, err_q, c_q, z_q};
+        4'h1:    csr_rdata = clk_div_q;
+        4'h2:    csr_rdata = phy_cfg_q;
+        4'h3:    csr_rdata = {8'd0, pin_in_i};
+        4'h4:    csr_rdata = {8'd0, pin_out_q};
+        4'h5:    csr_rdata = {8'd0, pin_oe_q};
+        4'h6:    csr_rdata = {8'd0, ev_now};
+        4'h7:    csr_rdata = {tx_busy_i, rx_busy_i, 2'b00, rx_cnt_i, 4'b0000, tx_cnt_i};
+        default: csr_rdata = LANE_ID;
+      endcase
+    end else begin
+      csr_rdata = ext_csr_rdata_i;
+    end
   end
 
   // Branch condition evaluation (OP_JMP)
@@ -289,7 +306,7 @@ module pe_core #(
       4'hB:    jmp_cond_met = !pin_in_i[0];
       4'hC:    jmp_cond_met = ev_now[5];
       4'hD:    jmp_cond_met = xfer_rdy_i;
-      4'hE:    jmp_cond_met = (timer_q == 16'd0);
+      4'hE:    jmp_cond_met = timer_is_zero;
       4'hF:    jmp_cond_met = ev_now[7];
     endcase
   end
@@ -312,21 +329,35 @@ module pe_core #(
   reg        do_halt;
   reg        do_loop_zero;
 
-  // ALU temporaries
-  wire [16:0] alu_add  = {1'b0, ex_rd_v} + {1'b0, ex_rs_v};
-  wire [16:0] alu_addi = {1'b0, ex_rd_v} + {13'd0, ex_imm4};
-  wire [15:0] alu_sub  = ex_rd_v - ex_rs_v;
-  wire [15:0] alu_subi = ex_rd_v - {12'd0, ex_imm4};
-  wire [15:0] alu_shl  = ex_rd_v << ex_imm4;
-  wire [15:0] alu_shr  = ex_rd_v >> ex_imm4;
-  wire [3:0]  shl_cidx = 4'd0 - ex_imm4;  // (16 - imm4) mod 16
-  wire [3:0]  shr_cidx = ex_imm4 - 4'd1;
+  // Shared 17-bit ALU adder/subtractor (replaces 6 separate add/sub/cmp units)
+  wire        alu_use_imm = ex_fn4[3];  // 8:ADDI, 9:SUBI, F:CMPI
+  wire        alu_is_sub  = (ex_fn4 == 4'h2) || (ex_fn4 == 4'h7) || (ex_fn4 == 4'h9) || (ex_fn4 == 4'hF);
+  wire [15:0] alu_op_b    = alu_use_imm ? {12'd0, ex_imm4} : ex_rs_v;
+  wire [15:0] alu_op_b_eff = alu_is_sub ? (~alu_op_b) : alu_op_b;
+  wire [16:0] alu_sum     = {1'b0, ex_rd_v} + {1'b0, alu_op_b_eff} + {16'd0, alu_is_sub};
+  wire        alu_borrow  = !alu_sum[16];  // 1 iff ex_rd_v < alu_op_b when subtracting
 
-  // Next skid count for fetch_en calculation
+  // Shared 16-bit right barrel shifter (SHL reuses via pure wire bit-reversal)
+  wire        alu_is_shl   = (ex_fn4 == 4'hA);
+  wire [15:0] alu_shift_in = alu_is_shl ? bitrev16(ex_rd_v) : ex_rd_v;
+  wire [15:0] alu_shift_r  = alu_shift_in >> ex_imm4;
+  wire [15:0] alu_shift_o  = alu_is_shl ? bitrev16(alu_shift_r) : alu_shift_r;
+
+  // Shared 16:1 carry / bit-test mux (replaces 3 separate 16:1 bit muxes)
+  wire [3:0]  alu_cidx     = alu_is_shl         ? (4'd0 - ex_imm4)
+                           : (ex_fn4 == 4'hB)   ? (ex_imm4 - 4'd1)
+                           :                      ex_imm4;
+  wire        alu_bit_sel  = ex_rd_v[alu_cidx];
+
+  // Shared 8-bit incrementer for ex_pc + 1
+  wire [7:0]  ex_pc_p1     = ex_pc + 8'd1;
+
+  // Next skid state for fetch_en calculation
   wire skid_pop  = ex_retire && ex_from_skid;
   wire skid_push = fe_valid_q && !(ex_retire && !ex_from_skid);
-  wire [1:0] next_skid_cnt = skid_cnt_q + (skid_push ? 2'd1 : 2'd0) - (skid_pop ? 2'd1 : 2'd0);
-  wire fetch_en = !halted_q && !delay_active && !ex_self_stall && (next_skid_cnt <= 2'd1);
+  wire next_skid_valid = skid_push || (skid_valid_q && !skid_pop);
+  wire fetch_en = !halted_q && !delay_active && !ex_self_stall && !next_skid_valid;
+  wire [1:0] sp_m1 = sp_q[1:0] - 2'd1;
 
   // Combinational control decode for branch/halt/loop_zero
   always @(*) begin
@@ -358,10 +389,10 @@ module pe_core #(
           if (ex_ir[11]) begin
             if (sp_q != 3'd0) begin
               take_branch = 1'b1;
-              case (sp_q - 3'd1)
-                3'd0:    branch_target = stack0_q;
-                3'd1:    branch_target = stack1_q;
-                3'd2:    branch_target = stack2_q;
+              case (sp_m1)
+                2'd0:    branch_target = stack0_q;
+                2'd1:    branch_target = stack1_q;
+                2'd2:    branch_target = stack2_q;
                 default: branch_target = stack3_q;
               endcase
             end
@@ -383,7 +414,7 @@ module pe_core #(
   end
 
   // Combinational external CSR / XFER / CRC pulses
-  wire ex_is_ext_csr = ex_retire && (ex_op == OP_CSR) && (ex_imm8 > 8'h08);
+  wire ex_is_ext_csr = ex_retire && (ex_op == OP_CSR) && !csr_is_base;
   assign ext_csr_req_o   = ex_is_ext_csr;
   assign ext_csr_wr_o    = ex_ir[9];
   assign ext_csr_addr_o  = ex_imm8;
@@ -411,13 +442,15 @@ module pe_core #(
   reg [15:0] tmr_next;
   reg [7:0]  ev_next;
   reg [15:0] ldi_val;
-  reg [15:0] alu_res;
   reg [7:0]  pin_bit;
+
+  // Single shared 16-bit zero comparator for all writeback / CMP / CMPI Z-flag updates
+  wire wb_is_zero = (wb_data == 16'd0);
 
   always @(*) begin
     tmr_next = timer_q;
     ev_next  = ev_stat_q | ext_ev_i;
-    if (timer_q != 16'd0) begin
+    if (!timer_is_zero) begin
       tmr_next = timer_q - 16'd1;
       if (tmr_next == 16'd0) begin
         ev_next = ev_next | 8'h40;
@@ -436,147 +469,100 @@ module pe_core #(
     upd_match  = 1'b0;
     next_match = match_q;
     ldi_val    = 16'd0;
-    alu_res    = 16'd0;
     pin_bit    = 8'h01 << ex_ir[6:4];
 
     if (ex_retire) begin
       case (ex_op)
         OP_LDI: begin
-          case (ex_ir[9:8])
-            2'b00: ldi_val = {8'd0, ex_imm8};
-            2'b01: ldi_val = {ex_rd_v[15:8], ex_imm8};
-            2'b10: ldi_val = {ex_imm8, ex_rd_v[7:0]};
-            2'b11: ldi_val = {ex_imm8, 8'd0};
-          endcase
+          ldi_val = {ex_ir[9] ? ex_imm8 : (ex_ir[8] ? ex_rd_v[15:8] : 8'd0),
+                     ex_ir[9] ? (ex_ir[8] ? 8'd0 : ex_rd_v[7:0]) : ex_imm8};
           wb_en   = 1'b1;
           wb_idx  = ex_rd;
           wb_data = ldi_val;
           upd_z   = 1'b1;
-          next_z  = (ldi_val == 16'd0);
+          next_z  = wb_is_zero;
         end
 
         OP_ALU: begin
           case (ex_fn4)
             4'h0: begin  // MOV
-              alu_res = ex_rs_v;
               wb_en   = 1'b1;
-              wb_data = alu_res;
+              wb_data = ex_rs_v;
               upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
+              next_z  = wb_is_zero;
             end
-            4'h1: begin  // ADD
-              alu_res = alu_add[15:0];
+            4'h1, 4'h8: begin  // ADD, ADDI
               wb_en   = 1'b1;
-              wb_data = alu_res;
+              wb_data = alu_sum[15:0];
               upd_c   = 1'b1;
-              next_c  = alu_add[16];
+              next_c  = alu_sum[16];
               upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
+              next_z  = wb_is_zero;
             end
-            4'h2: begin  // SUB
-              alu_res = alu_sub;
+            4'h2, 4'h9: begin  // SUB, SUBI
               wb_en   = 1'b1;
-              wb_data = alu_res;
+              wb_data = alu_sum[15:0];
               upd_c   = 1'b1;
-              next_c  = (ex_rd_v < ex_rs_v);
+              next_c  = alu_borrow;
               upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
+              next_z  = wb_is_zero;
             end
             4'h3: begin  // AND
-              alu_res = ex_rd_v & ex_rs_v;
               wb_en   = 1'b1;
-              wb_data = alu_res;
+              wb_data = ex_rd_v & ex_rs_v;
               upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
+              next_z  = wb_is_zero;
             end
             4'h4: begin  // OR
-              alu_res = ex_rd_v | ex_rs_v;
               wb_en   = 1'b1;
-              wb_data = alu_res;
+              wb_data = ex_rd_v | ex_rs_v;
               upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
+              next_z  = wb_is_zero;
             end
             4'h5: begin  // XOR
-              alu_res = ex_rd_v ^ ex_rs_v;
               wb_en   = 1'b1;
-              wb_data = alu_res;
+              wb_data = ex_rd_v ^ ex_rs_v;
               upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
+              next_z  = wb_is_zero;
             end
             4'h6: begin  // NOT
-              alu_res = ~ex_rs_v;
               wb_en   = 1'b1;
-              wb_data = alu_res;
+              wb_data = ~ex_rs_v;
               upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
+              next_z  = wb_is_zero;
             end
-            4'h7: begin  // CMP
-              upd_c  = 1'b1;
-              next_c = (ex_rd_v < ex_rs_v);
-              upd_z  = 1'b1;
-              next_z = (ex_rd_v == ex_rs_v);
-            end
-            4'h8: begin  // ADDI
-              alu_res = alu_addi[15:0];
-              wb_en   = 1'b1;
-              wb_data = alu_res;
+            4'h7, 4'hF: begin  // CMP, CMPI (reuse alu_sum + wb_is_zero without writing rd)
+              wb_data = alu_sum[15:0];
               upd_c   = 1'b1;
-              next_c  = alu_addi[16];
+              next_c  = alu_borrow;
               upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
+              next_z  = wb_is_zero;
             end
-            4'h9: begin  // SUBI
-              alu_res = alu_subi;
+            4'hA, 4'hB: begin  // SHL, SHR
               wb_en   = 1'b1;
-              wb_data = alu_res;
+              wb_data = alu_shift_o;
               upd_c   = 1'b1;
-              next_c  = (ex_rd_v < {12'd0, ex_imm4});
+              next_c  = (ex_imm4 != 4'd0) ? alu_bit_sel : 1'b0;
               upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
-            end
-            4'hA: begin  // SHL
-              alu_res = alu_shl;
-              wb_en   = 1'b1;
-              wb_data = alu_res;
-              upd_c   = 1'b1;
-              next_c  = (ex_imm4 != 4'd0) ? ex_rd_v[shl_cidx] : 1'b0;
-              upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
-            end
-            4'hB: begin  // SHR
-              alu_res = alu_shr;
-              wb_en   = 1'b1;
-              wb_data = alu_res;
-              upd_c   = 1'b1;
-              next_c  = (ex_imm4 != 4'd0) ? ex_rd_v[shr_cidx] : 1'b0;
-              upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
+              next_z  = wb_is_zero;
             end
             4'hC: begin  // BITREV8
-              alu_res = bitrev8(ex_rs_v[7:0]);
               wb_en   = 1'b1;
-              wb_data = alu_res;
+              wb_data = bitrev8(ex_rs_v[7:0]);
               upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
+              next_z  = wb_is_zero;
             end
             4'hD: begin  // SWAPB
-              alu_res = {ex_rs_v[7:0], ex_rs_v[15:8]};
               wb_en   = 1'b1;
-              wb_data = alu_res;
+              wb_data = {ex_rs_v[7:0], ex_rs_v[15:8]};
               upd_z   = 1'b1;
-              next_z  = (alu_res == 16'd0);
+              next_z  = wb_is_zero;
             end
             4'hE: begin  // BITTST
               upd_c  = 1'b1;
-              next_c = ex_rd_v[ex_imm4];
+              next_c = alu_bit_sel;
               upd_z  = 1'b1;
-              next_z = ~ex_rd_v[ex_imm4];
-            end
-            4'hF: begin  // CMPI
-              upd_c  = 1'b1;
-              next_c = (ex_rd_v < {12'd0, ex_imm4});
-              upd_z  = 1'b1;
-              next_z = (ex_rd_v == {12'd0, ex_imm4});
+              next_z = ~alu_bit_sel;
             end
           endcase
         end
@@ -598,7 +584,7 @@ module pe_core #(
             wb_idx  = ex_rd;
             wb_data = csr_rdata;
             upd_z   = 1'b1;
-            next_z  = (csr_rdata == 16'd0);
+            next_z  = wb_is_zero;
           end
         end
 
@@ -625,14 +611,14 @@ module pe_core #(
             wb_idx  = ex_rd;
             wb_data = rx_head_i;
             upd_z   = 1'b1;
-            next_z  = (rx_head_i == 16'd0);
+            next_z  = wb_is_zero;
           end else if (ex_ir[9:8] == 2'd1 || ex_ir[9:8] == 2'd2) begin
             if (rx_rdy_i) begin
               wb_en   = 1'b1;
               wb_idx  = ex_rd;
               wb_data = rx_head_i;
               upd_z   = 1'b1;
-              next_z  = (rx_head_i == 16'd0);
+              next_z  = wb_is_zero;
             end else begin
               upd_err  = 1'b1;
               next_err = 1'b1;
@@ -666,7 +652,7 @@ module pe_core #(
               wb_idx  = ex_rd;
               wb_data = xfer_rdata_i;
               upd_z   = 1'b1;
-              next_z  = (xfer_rdata_i == 16'd0);
+              next_z  = wb_is_zero;
             end else begin
               upd_err  = 1'b1;
               next_err = 1'b1;
@@ -676,7 +662,7 @@ module pe_core #(
             wb_idx  = ex_rd;
             wb_data = ts_val_i;
             upd_z   = 1'b1;
-            next_z  = (ts_val_i == 16'd0);
+            next_z  = wb_is_zero;
           end
         end
 
@@ -693,7 +679,7 @@ module pe_core #(
               next_err = crc_err_i;
             end else begin
               upd_z  = 1'b1;
-              next_z = (crc_rdata_i == 16'd0);
+              next_z = wb_is_zero;
             end
           end else begin
             upd_err  = 1'b1;
@@ -713,13 +699,13 @@ module pe_core #(
 
         OP_SYS: begin
           case (ex_ir[11:8])
-            4'd3: tmr_next = get_reg(ex_imm4[1:0], r0_q, r1_q, r2_q, r3_q);
+            4'd3: tmr_next = ex_rd_v;  // TIMER_LD reuses shared ex_rd_v mux
             4'd4: begin
               wb_en   = 1'b1;
               wb_idx  = ex_imm4[1:0];
               wb_data = timer_q;
               upd_z   = 1'b1;
-              next_z  = (timer_q == 16'd0);
+              next_z  = wb_is_zero;
             end
             4'd5: begin
               upd_z = 1'b1; next_z = 1'b0;
@@ -769,11 +755,9 @@ module pe_core #(
       fe_valid_q    <= 1'b0;
       fe_pc_q       <= 8'd0;
 
-      skid_cnt_q    <= 2'd0;
-      skid_ir0_q    <= 16'd0;
-      skid_ir1_q    <= 16'd0;
-      skid_pc0_q    <= 8'd0;
-      skid_pc1_q    <= 8'd0;
+      skid_valid_q  <= 1'b0;
+      skid_ir_q     <= 16'd0;
+      skid_pc_q     <= 8'd0;
 
       tx_push_q     <= 1'b0;
       tx_oob_q      <= 1'b0;
@@ -894,8 +878,8 @@ module pe_core #(
             end
 
             OP_LOOP: begin
-              lstart_q <= ex_pc + 8'd1;
-              lend_q   <= ex_pc + {3'd0, ex_ir[4:0]} + 8'd1;
+              lstart_q <= ex_pc_p1;
+              lend_q   <= ex_pc_p1 + {3'd0, ex_ir[4:0]};
               lcnt_q   <= ex_ir[9] ? ex_rd_v[7:0] : {4'd0, ex_ir[8:5]};
             end
 
@@ -909,9 +893,11 @@ module pe_core #(
 
             OP_TRACE: begin
               trace_valid_q <= 1'b1;
-              trace_fn_q    <= ex_ir[9:6];
-              trace_tag_q   <= ex_ir[5:4];
-              trace_data_q  <= ex_rd_v;
+              if (ENABLE_TRACE_DATA) begin
+                trace_fn_q   <= ex_ir[9:6];
+                trace_tag_q  <= ex_ir[5:4];
+                trace_data_q <= ex_rd_v;
+              end
             end
 
             OP_CALL_RET: begin
@@ -922,10 +908,10 @@ module pe_core #(
               end else begin
                 if (sp_q < 3'd4) begin
                   case (sp_q)
-                    3'd0:    stack0_q <= ex_pc + 8'd1;
-                    3'd1:    stack1_q <= ex_pc + 8'd1;
-                    3'd2:    stack2_q <= ex_pc + 8'd1;
-                    default: stack3_q <= ex_pc + 8'd1;
+                    3'd0:    stack0_q <= ex_pc_p1;
+                    3'd1:    stack1_q <= ex_pc_p1;
+                    3'd2:    stack2_q <= ex_pc_p1;
+                    default: stack3_q <= ex_pc_p1;
                   endcase
                   sp_q <= sp_q + 3'd1;
                 end
@@ -936,50 +922,28 @@ module pe_core #(
           endcase
         end
 
-        // Update pipeline / skid queue / fetch PC
+        // Update pipeline / 1-entry skid register / fetch PC
         if (do_halt) begin
-          halted_q   <= 1'b1;
-          pc_q       <= ex_pc;
-          fe_valid_q <= 1'b0;
-          skid_cnt_q <= 2'd0;
+          halted_q     <= 1'b1;
+          pc_q         <= ex_pc;
+          fe_valid_q   <= 1'b0;
+          skid_valid_q <= 1'b0;
         end else if (take_branch) begin
-          pc_q       <= branch_target;
-          fe_valid_q <= 1'b0;
-          skid_cnt_q <= 2'd0;
+          pc_q         <= branch_target;
+          fe_valid_q   <= 1'b0;
+          skid_valid_q <= 1'b0;
         end else if (do_loop_zero) begin
-          pc_q       <= ex_pc + 8'd1;
-          fe_valid_q <= 1'b0;
-          skid_cnt_q <= 2'd0;
+          pc_q         <= ex_pc_p1;
+          fe_valid_q   <= 1'b0;
+          skid_valid_q <= 1'b0;
         end else begin
-          case ({skid_pop, skid_push})
-            2'b10: begin
-              skid_ir0_q <= skid_ir1_q;
-              skid_pc0_q <= skid_pc1_q;
-              skid_cnt_q <= skid_cnt_q - 2'd1;
-            end
-            2'b01: begin
-              if (skid_cnt_q == 2'd0) begin
-                skid_ir0_q <= imem_rdata_i;
-                skid_pc0_q <= fe_pc_q;
-              end else begin
-                skid_ir1_q <= imem_rdata_i;
-                skid_pc1_q <= fe_pc_q;
-              end
-              skid_cnt_q <= skid_cnt_q + 2'd1;
-            end
-            2'b11: begin
-              if (skid_cnt_q == 2'd1) begin
-                skid_ir0_q <= imem_rdata_i;
-                skid_pc0_q <= fe_pc_q;
-              end else begin
-                skid_ir0_q <= skid_ir1_q;
-                skid_pc0_q <= skid_pc1_q;
-                skid_ir1_q <= imem_rdata_i;
-                skid_pc1_q <= fe_pc_q;
-              end
-            end
-            default: begin end
-          endcase
+          if (skid_push) begin
+            skid_ir_q    <= imem_rdata_i;
+            skid_pc_q    <= fe_pc_q;
+            skid_valid_q <= 1'b1;
+          end else if (skid_pop) begin
+            skid_valid_q <= 1'b0;
+          end
 
           if (fetch_en) begin
             fe_valid_q <= 1'b1;
@@ -1021,9 +985,9 @@ module pe_core #(
   assign rx_flg_o   = rx_flg_q;
 
   assign trace_valid_o = trace_valid_q;
-  assign trace_fn_o    = trace_fn_q;
-  assign trace_tag_o   = trace_tag_q;
-  assign trace_data_o  = trace_data_q;
+  assign trace_fn_o    = ENABLE_TRACE_DATA ? trace_fn_q   : 4'd0;
+  assign trace_tag_o   = ENABLE_TRACE_DATA ? trace_tag_q  : 2'd0;
+  assign trace_data_o  = ENABLE_TRACE_DATA ? trace_data_q : 16'd0;
   assign glitch_fire_o = glitch_fire_q;
   assign glitch_mode_o = glitch_mode_q;
 

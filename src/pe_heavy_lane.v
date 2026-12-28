@@ -10,7 +10,8 @@
 // + Phase 3 crossbar speculative cut-through trigger / commit / poison ports.
 
 module pe_heavy_lane #(
-    parameter [15:0] LANE_ID = 16'd0
+    parameter [15:0] LANE_ID           = 16'd0,
+    parameter        ENABLE_TRACE_DATA = 1'b1
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -94,8 +95,9 @@ module pe_heavy_lane #(
   wire _unused = &{clk_div_unused, phy_cfg_unused, tx_mode_unused, 1'b0};
 
   pe_core #(
-      .LANE_ID(LANE_ID),
-      .HAS_CRC(1'b1)
+      .LANE_ID          (LANE_ID),
+      .HAS_CRC          (1'b1),
+      .ENABLE_TRACE_DATA(ENABLE_TRACE_DATA)
   ) u_core (
       .clk              (clk),
       .rst_n            (rst_n),

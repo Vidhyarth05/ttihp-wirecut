@@ -9,7 +9,8 @@
 // Cleanly reusable wrapper connecting `pe_core` + `lean_phy` + external 256x16 IMEM.
 
 module pe_lean_lane #(
-    parameter [15:0] LANE_ID = 16'd0
+    parameter [15:0] LANE_ID           = 16'd0,
+    parameter        ENABLE_TRACE_DATA = 1'b1
 ) (
     input  wire        clk,
     input  wire        rst_n,
@@ -90,8 +91,9 @@ module pe_lean_lane #(
   wire        _unused = &{crc_req_unused, tx_oob_unused, tx_ctrl_unused, crc_fn_unused, crc_nbits_unused, crc_wdata_unused, phy_ev_pulse[7], 1'b0};
 
   pe_core #(
-      .LANE_ID(LANE_ID),
-      .HAS_CRC(1'b0)
+      .LANE_ID          (LANE_ID),
+      .HAS_CRC          (1'b0),
+      .ENABLE_TRACE_DATA(ENABLE_TRACE_DATA)
   ) u_core (
       .clk              (clk),
       .rst_n            (rst_n),

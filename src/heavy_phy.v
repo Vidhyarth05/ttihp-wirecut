@@ -416,6 +416,7 @@ module heavy_phy (
   reg [2:0]  rx_bit_cnt_q;
   reg [7:0]  rx_byte_cnt_q;
   reg [7:0]  fld_hi_q;
+  reg        fld_seen_hi_q;
   reg        fld_fired_q;
   reg        fld_trig_q;
 
@@ -424,7 +425,7 @@ module heavy_phy (
 
   wire [15:0] next_pat = lsb_first ? {rx_data_bit, rx_pat_q[15:1]} : {rx_pat_q[14:0], rx_data_bit};
   assign rx_pat_lock_hit = rx_data_valid && rx_pat_armed_q && !rx_pat_locked_q
-                        && ((next_pat & pat_mask_q) == (pat_val_q & pat_mask_q));
+                        && (((next_pat ^ pat_val_q) & pat_mask_q) == 16'd0);
 
   wire [7:0] next_rx_byte = lsb_first ? {rx_data_bit, rx_byte_shift_q[7:1]} : {rx_byte_shift_q[6:0], rx_data_bit};
   wire       rx_byte_done = rx_data_valid && rx_pat_locked_q && !rx_se0_now && (rx_bit_cnt_q == 3'd7);
@@ -432,9 +433,9 @@ module heavy_phy (
   wire       rx_do_pop    = rx_pop_i && (rx_cnt_q != 3'd0) && !rx_flush;
 
   // Stage B field match hits on exact closing bit of [match_offset, match_offset+1]
-  wire fld_match_hit = rx_byte_done && fld_en && !fld_fired_q
-                    && (rx_byte_cnt_q == (fld_offset + 8'd1))
-                    && (({fld_hi_q, next_rx_byte} & fld_mask_q) == (fld_val_q & fld_mask_q));
+  // Uses fld_seen_hi_q (1 FF) instead of an 8-bit fld_offset+1 adder + second comparator
+  wire fld_match_hit = rx_byte_done && fld_en && !fld_fired_q && fld_seen_hi_q
+                    && ((({fld_hi_q, next_rx_byte} ^ fld_val_q) & fld_mask_q) == 16'd0);
 
   // TX FIFO push/pop
   wire tx_accept   = tx_push_i && (tx_cnt_q < 4'd8);
@@ -446,36 +447,36 @@ module heavy_phy (
   assign ev_pulse_o         = {ev_xtrig_q, 1'b0, ev_oob_q, ev_match_q, ev_edge_f_q, ev_edge_r_q, 2'b00};
   assign field_match_trig_o = fld_trig_q;
 
-  // ---- CSR Read Mux (0x40..0x4F) ----
+  // ---- CSR Read Mux (0x40..0x4F, compact 4-bit decode) ----
   always @(*) begin
-    case (ext_csr_addr_i)
-      8'h40:   ext_csr_rdata_o = hphy_cfg_q;
-      8'h41:   ext_csr_rdata_o = dpll_step_q;
-      8'h42:   ext_csr_rdata_o = {8'd0, stuff_cfg_q};
-      8'h43:   ext_csr_rdata_o = pat_val_q;
-      8'h44:   ext_csr_rdata_o = pat_mask_q;
-      8'h45:   ext_csr_rdata_o = {6'd0, crc_cfg_q};
-      8'h46:   ext_csr_rdata_o = crc_poly_q[15:0];
-      8'h47:   ext_csr_rdata_o = crc_poly_q[31:16];
-      8'h48:   ext_csr_rdata_o = crc_init_q[15:0];
-      8'h49:   ext_csr_rdata_o = crc_init_q[31:16];
-      8'h4A:   ext_csr_rdata_o = crc_res_q[15:0];
-      8'h4B:   ext_csr_rdata_o = crc_res_q[31:16];
-      8'h4C:   ext_csr_rdata_o = {3'd0, fld_cfg_q};
-      8'h4D:   ext_csr_rdata_o = fld_val_q;
-      8'h4E:   ext_csr_rdata_o = fld_mask_q;
-      8'h4F:   ext_csr_rdata_o = {rx_byte_cnt_q, rx_pat_locked_q, oob_stuff_q, oob_tpidl_q,
-                                  oob_se0_q, tx_busy_o, spec_armed_q, spec_poisoned_w, spec_committed_w};
-      default: ext_csr_rdata_o = 16'd0;
-    endcase
+    if (ext_csr_addr_i[7:4] == 4'h4) begin
+      case (ext_csr_addr_i[3:0])
+        4'h0:    ext_csr_rdata_o = hphy_cfg_q;
+        4'h1:    ext_csr_rdata_o = dpll_step_q;
+        4'h2:    ext_csr_rdata_o = {8'd0, stuff_cfg_q};
+        4'h3:    ext_csr_rdata_o = pat_val_q;
+        4'h4:    ext_csr_rdata_o = pat_mask_q;
+        4'h5:    ext_csr_rdata_o = {6'd0, crc_cfg_q};
+        4'h6:    ext_csr_rdata_o = crc_poly_q[15:0];
+        4'h7:    ext_csr_rdata_o = crc_poly_q[31:16];
+        4'h8:    ext_csr_rdata_o = crc_init_q[15:0];
+        4'h9:    ext_csr_rdata_o = crc_init_q[31:16];
+        4'hA:    ext_csr_rdata_o = crc_res_q[15:0];
+        4'hB:    ext_csr_rdata_o = crc_res_q[31:16];
+        4'hC:    ext_csr_rdata_o = {3'd0, fld_cfg_q};
+        4'hD:    ext_csr_rdata_o = fld_val_q;
+        4'hE:    ext_csr_rdata_o = fld_mask_q;
+        default: ext_csr_rdata_o = {rx_byte_cnt_q, rx_pat_locked_q, oob_stuff_q, oob_tpidl_q,
+                                    oob_se0_q, tx_busy_o, spec_armed_q, spec_poisoned_w, spec_committed_w};
+      endcase
+    end else begin
+      ext_csr_rdata_o = 16'd0;
+    end
   end
 
-  // Signed phase adjustment helper for fractional DPLL edge tracking
-  wire [15:0] abs_phase = rx_phase_q[15] ? (~rx_phase_q + 16'd1) : rx_phase_q;
-  wire [15:0] pull_half = rx_phase_q[15] ? (rx_phase_q + {1'b0, abs_phase[15:1]})
-                                         : (rx_phase_q - {1'b0, abs_phase[15:1]});
-  wire [15:0] pull_qtr  = rx_phase_q[15] ? (rx_phase_q + {2'b00, abs_phase[15:2]})
-                                         : (rx_phase_q - {2'b00, abs_phase[15:2]});
+  // Signed arithmetic shift right replaces 16-bit abs_phase negate adder + sign mux
+  wire [15:0] pull_half = rx_phase_q - {rx_phase_q[15], rx_phase_q[15:1]};
+  wire [15:0] pull_qtr  = rx_phase_q - {{2{rx_phase_q[15]}}, rx_phase_q[15:2]};
 
   always @(posedge clk) begin
     if (!rst_n) begin
@@ -541,6 +542,7 @@ module heavy_phy (
       rx_bit_cnt_q    <= 3'd0;
       rx_byte_cnt_q   <= 8'd0;
       fld_hi_q        <= 8'd0;
+      fld_seen_hi_q   <= 1'b0;
       fld_fired_q     <= 1'b0;
       fld_trig_q      <= 1'b0;
 
@@ -689,7 +691,6 @@ module heavy_phy (
         end
 
         TX_DATA: begin
-          // Update divider / NCO
           if (fast_div_en) begin
             if (tx_fdiv_tick) begin
               tx_fdiv_q <= (fast_div != 4'd0) ? (fast_div - 4'd1) : 4'd0;
@@ -814,6 +815,7 @@ module heavy_phy (
           rx_byte_cnt_q   <= 8'd0;
           rx_byte_shift_q <= 8'd0;
           fld_hi_q        <= 8'd0;
+          fld_seen_hi_q   <= 1'b0;
           fld_fired_q     <= 1'b0;
           oob_se0_q       <= 1'b0;
           oob_tpidl_q     <= 1'b0;
@@ -839,8 +841,8 @@ module heavy_phy (
             rx_active_q    <= 1'b1;
             tpidl_cnt_q    <= 5'd0;
           end else if (rx_active_q) begin
-            // TP_IDL detector: constant line >= ~3 bit times (fast_div * 6 cycles)
-            if (tpidl_cnt_q >= (fast_div * 4'd5)) begin
+            // TP_IDL detector: constant line >= ~2.5 bit times (fast_div * 5 via shift+add)
+            if ({1'b0, tpidl_cnt_q} >= ({fast_div, 2'b00} + {2'd0, fast_div})) begin
               oob_tpidl_q <= 1'b1;
               ev_oob_q    <= 1'b1;
               rx_active_q <= 1'b0;
@@ -902,6 +904,7 @@ module heavy_phy (
             rx_byte_cnt_q   <= 8'd0;
             rx_byte_shift_q <= 8'd0;
             fld_hi_q        <= 8'd0;
+            fld_seen_hi_q   <= 1'b0;
             fld_fired_q     <= 1'b0;
           end else if (rx_pat_locked_q) begin
             rx_byte_shift_q <= next_rx_byte;
@@ -909,7 +912,10 @@ module heavy_phy (
               rx_bit_cnt_q  <= 3'd0;
               rx_byte_cnt_q <= rx_byte_cnt_q + 8'd1;
               if (rx_byte_cnt_q == fld_offset) begin
-                fld_hi_q <= next_rx_byte;
+                fld_hi_q      <= next_rx_byte;
+                fld_seen_hi_q <= 1'b1;
+              end else begin
+                fld_seen_hi_q <= 1'b0;
               end
               if (fld_match_hit) begin
                 fld_trig_q  <= 1'b1;
@@ -968,7 +974,7 @@ module heavy_phy (
   end
 
   wire _unused = &{tx_data_i[15:8], crc_nbits_i, crc_wdata_i[15:1],
-                   crc_raw_lfsr[31:16], crc_bit_idx[5], rx_phase_sum[16], abs_phase[0],
+                   crc_raw_lfsr[31:16], crc_bit_idx[5], rx_phase_sum[16],
                    tx_flg_i[3], rx_flg_i[3:1], rx_nbits_i[3:1], crc_cfg_q[9],
                    fld_cfg_q[12], stuff_cfg_q[7], 1'b0};
 
