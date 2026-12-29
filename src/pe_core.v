@@ -361,47 +361,31 @@ module pe_core #(
   reg        do_halt;
   reg        do_loop_zero;
 
-  // Explicit 4x4 Carry-Select Adder + parallel nibble zero-detect
-  // (replaces 16-bit ripple-carry + serial wb_data==0 on ADD/SUB/CMP/ADDI/SUBI/CMPI)
+  // Explicit 2x8 Carry-Select Adder + parallel 8-bit zero-detect
+  // (replaces 4x4 CSA to reclaim routing area while keeping 60 MHz slow-corner closed)
   wire        alu_use_imm  = ex_fn4[3];  // 8:ADDI, 9:SUBI, F:CMPI
   wire        alu_is_sub   = (ex_fn4 == 4'h2) || (ex_fn4 == 4'h7) || (ex_fn4 == 4'h9) || (ex_fn4 == 4'hF);
   wire [15:0] alu_op_b     = alu_use_imm ? {12'd0, ex_imm4} : ex_rs_v;
   wire [15:0] alu_op_b_eff = alu_is_sub ? (~alu_op_b) : alu_op_b;
 
-  wire [4:0] csa_n0 = {1'b0, ex_rd_v[3:0]} + {1'b0, alu_op_b_eff[3:0]} + {4'd0, alu_is_sub};
-  wire       csa_z0 = (csa_n0[3:0] == 4'd0);
+  wire [8:0] csa_lo      = {1'b0, ex_rd_v[7:0]} + {1'b0, alu_op_b_eff[7:0]} + {8'd0, alu_is_sub};
+  (* keep = "true" *) wire csa_c8 = csa_lo[8];
+  wire [7:0] csa_lo_sum  = csa_lo[7:0];
+  wire       csa_z_lo    = (csa_lo_sum == 8'd0);
 
-  (* keep = "true" *) wire [4:0] csa_n1_0 = {1'b0, ex_rd_v[7:4]}   + {1'b0, alu_op_b_eff[7:4]};
-  (* keep = "true" *) wire [4:0] csa_n1_1 = {1'b0, ex_rd_v[7:4]}   + {1'b0, alu_op_b_eff[7:4]}   + 5'd1;
-  wire       csa_z1_0 = (csa_n1_0[3:0] == 4'd0);
-  wire       csa_z1_1 = (csa_n1_1[3:0] == 4'd0);
+  wire [8:0] csa_hi0     = {1'b0, ex_rd_v[15:8]} + {1'b0, alu_op_b_eff[15:8]};
+  wire [8:0] csa_hi1     = {1'b0, ex_rd_v[15:8]} + {1'b0, alu_op_b_eff[15:8]} + 9'd1;
+  (* keep = "true" *) wire [7:0] csa_hi_sum0 = csa_hi0[7:0];
+  (* keep = "true" *) wire [7:0] csa_hi_sum1 = csa_hi1[7:0];
+  (* keep = "true" *) wire       csa_hi_c0   = csa_hi0[8];
+  (* keep = "true" *) wire       csa_hi_c1   = csa_hi1[8];
+  wire       csa_z_hi0   = (csa_hi_sum0 == 8'd0);
+  wire       csa_z_hi1   = (csa_hi_sum1 == 8'd0);
 
-  (* keep = "true" *) wire [4:0] csa_n2_0 = {1'b0, ex_rd_v[11:8]}  + {1'b0, alu_op_b_eff[11:8]};
-  (* keep = "true" *) wire [4:0] csa_n2_1 = {1'b0, ex_rd_v[11:8]}  + {1'b0, alu_op_b_eff[11:8]}  + 5'd1;
-  wire       csa_z2_0 = (csa_n2_0[3:0] == 4'd0);
-  wire       csa_z2_1 = (csa_n2_1[3:0] == 4'd0);
-
-  (* keep = "true" *) wire [4:0] csa_n3_0 = {1'b0, ex_rd_v[15:12]} + {1'b0, alu_op_b_eff[15:12]};
-  (* keep = "true" *) wire [4:0] csa_n3_1 = {1'b0, ex_rd_v[15:12]} + {1'b0, alu_op_b_eff[15:12]} + 5'd1;
-  wire       csa_z3_0 = (csa_n3_0[3:0] == 4'd0);
-  wire       csa_z3_1 = (csa_n3_1[3:0] == 4'd0);
-
-  wire       csa_c1   = csa_n0[4];
-  wire       csa_c2   = csa_c1 ? csa_n1_1[4] : csa_n1_0[4];
-  wire       csa_c3   = csa_c2 ? csa_n2_1[4] : csa_n2_0[4];
-  wire       csa_cout = csa_c3 ? csa_n3_1[4] : csa_n3_0[4];
-
-  wire [15:0] alu_sum_lo = {
-    csa_c3 ? csa_n3_1[3:0] : csa_n3_0[3:0],
-    csa_c2 ? csa_n2_1[3:0] : csa_n2_0[3:0],
-    csa_c1 ? csa_n1_1[3:0] : csa_n1_0[3:0],
-    csa_n0[3:0]
-  };
-  wire       csa_z1     = csa_c1 ? csa_z1_1 : csa_z1_0;
-  wire       csa_z2     = csa_c2 ? csa_z2_1 : csa_z2_0;
-  wire       csa_z3     = csa_c3 ? csa_z3_1 : csa_z3_0;
-  (* keep = "true" *) wire alu_zero = csa_z0 & csa_z1 & csa_z2 & csa_z3;
-  wire       alu_borrow = !csa_cout;  // 1 iff ex_rd_v < alu_op_b when subtracting
+  wire        csa_cout   = csa_c8 ? csa_hi_c1 : csa_hi_c0;
+  wire [15:0] alu_sum_lo = {csa_c8 ? csa_hi_sum1 : csa_hi_sum0, csa_lo_sum};
+  wire        alu_zero   = csa_z_lo & (csa_c8 ? csa_z_hi1 : csa_z_hi0);
+  wire        alu_borrow = !csa_cout;  // 1 iff ex_rd_v < alu_op_b when subtracting
 
   // Shared 16-bit right barrel shifter (SHL reuses via pure wire bit-reversal)
   wire        alu_is_shl   = (ex_fn4 == 4'hA);

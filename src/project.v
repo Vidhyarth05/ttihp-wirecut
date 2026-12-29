@@ -59,29 +59,6 @@ module tt_um_vidhyarth05_wirecut (
 
   wire [15:0] sram_dout0, sram_dout1, sram_dout2, sram_dout3, sram_dout4;
 
-  // Local per-bank readback capture registers beside imem_pe0..3 (updated only in boot_mode).
-  // Cuts the cross-chip host_spi_loader sram_dout_mux wire capacitance off the live PE fetch path.
-  reg [3:0]  spi_cap_en_q;
-  reg [15:0] sram_cap0_q, sram_cap1_q, sram_cap2_q, sram_cap3_q;
-
-  always @(posedge clk) begin
-    if (!rst_n) begin
-      spi_cap_en_q <= 4'b0000;
-      sram_cap0_q  <= 16'd0;
-      sram_cap1_q  <= 16'd0;
-      sram_cap2_q  <= 16'd0;
-      sram_cap3_q  <= 16'd0;
-    end else if (boot_mode_sync) begin
-      spi_cap_en_q <= spi_sram_ren ? spi_sram_men[3:0] : 4'b0000;
-      if (spi_cap_en_q[0]) sram_cap0_q <= sram_dout0;
-      if (spi_cap_en_q[1]) sram_cap1_q <= sram_dout1;
-      if (spi_cap_en_q[2]) sram_cap2_q <= sram_dout2;
-      if (spi_cap_en_q[3]) sram_cap3_q <= sram_dout3;
-    end else begin
-      spi_cap_en_q <= 4'b0000;
-    end
-  end
-
   host_spi_loader u_host_spi_loader (
       .clk             (clk),
       .rst_n           (rst_n),
@@ -98,10 +75,10 @@ module tt_um_vidhyarth05_wirecut (
       .sram_addr_o     (spi_sram_addr),
       .sram_din_o      (spi_sram_din),
       .sram_bm_o       (spi_sram_bm),
-      .sram_dout0_i    (sram_cap0_q),
-      .sram_dout1_i    (sram_cap1_q),
-      .sram_dout2_i    (sram_cap2_q),
-      .sram_dout3_i    (sram_cap3_q),
+      .sram_dout0_i    (sram_dout0),
+      .sram_dout1_i    (sram_dout1),
+      .sram_dout2_i    (sram_dout2),
+      .sram_dout3_i    (sram_dout3),
       .sram_dout4_i    (sram_dout4),
       .cfg_wr_o        (cfg_wr),
       .cfg_addr_o      (cfg_addr),

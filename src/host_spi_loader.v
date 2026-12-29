@@ -124,7 +124,7 @@ module host_spi_loader (
   reg [7:0]  addr_q;
   reg [7:0]  data_hi_q;
 
-  reg [2:0]  rd_pipe;
+  reg [1:0]  rd_pipe;
 
   reg [4:0]  sram_men_q;
   reg        sram_wen_q;
@@ -164,7 +164,7 @@ module host_spi_loader (
       bank_valid_q <= 1'b0;
       addr_q       <= 8'd0;
       data_hi_q    <= 8'd0;
-      rd_pipe      <= 3'b000;
+      rd_pipe      <= 2'b00;
       sram_men_q   <= 5'b00000;
       sram_wen_q   <= 1'b0;
       sram_ren_q   <= 1'b0;
@@ -183,10 +183,9 @@ module host_spi_loader (
 
       // Read data capture pipeline:
       //   rd_pipe[0]: SRAM samples MEN/REN/ADDR on this edge
-      //   rd_pipe[1]: local per-bank capture registers beside imem_pe0..3 sample A_DOUT
-      //   rd_pipe[2]: isolated readback register bus is valid -> latch into tx_shift
-      rd_pipe <= {rd_pipe[1:0], 1'b0};
-      if (rd_pipe[2]) begin
+      //   rd_pipe[1]: SRAM A_DOUT is valid -> latch into tx_shift
+      rd_pipe <= {rd_pipe[0], 1'b0};
+      if (rd_pipe[1]) begin
         tx_shift <= bank_valid_q ? sram_dout_mux : 16'h0000;
       end
 
@@ -199,7 +198,7 @@ module host_spi_loader (
         tx_arm       <= 1'b0;
         miso_q       <= 1'b0;
         bank_valid_q <= 1'b0;
-        rd_pipe      <= 3'b000;
+        rd_pipe      <= 2'b00;
       end else begin
         // SPI Mode 0: sample MOSI on rising edge of SCLK
         if (sclk_rise) begin
@@ -270,7 +269,7 @@ module host_spi_loader (
               ST_RD_ADDR: begin
                 addr_q     <= rx_byte;
                 cfg_addr_q <= rx_byte[3:0];
-                rd_pipe    <= 3'b001;
+                rd_pipe    <= 2'b01;
                 if (bank_valid_q && (bank_q <= 3'd4)) begin
                   sram_men_q  <= (5'b00001 << bank_q);
                   sram_wen_q  <= 1'b0;
