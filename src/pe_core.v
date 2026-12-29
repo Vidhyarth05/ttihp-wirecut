@@ -165,6 +165,17 @@ module pe_core #(
   reg [3:0]  rx_nbits_q;
   reg [3:0]  rx_flg_q;
 
+  // Registered Heavy-PHY CRC & external CSR interface (active when HAS_CRC==1).
+  // Cuts imem_rdata_i -> heavy_phy combinational paths into crc_raw_lfsr and tx_crc_poison_q.
+  reg        ext_wait_q;
+  reg        crc_req_q;
+  reg [3:0]  crc_fn_q;
+  reg        crc_wbit_q;
+  reg        ext_csr_req_q;
+  reg        ext_csr_wr_q;
+  reg [7:0]  ext_csr_addr_q;
+  reg [15:0] ext_csr_wdata_q;
+
   reg        trace_valid_q;
   reg [3:0]  trace_fn_q;
   reg [1:0]  trace_tag_q;
@@ -234,6 +245,17 @@ module pe_core #(
     ex_self_stall = 1'b0;
     if (!halted_q && !delay_active && ex_avail) begin
       case (ex_op)
+        OP_CSR: begin
+          if (HAS_CRC && !csr_is_base) begin
+            if (ex_ir[9]) begin
+              if (ext_csr_req_q) begin
+                ex_self_stall = 1'b1;
+              end
+            end else if (!ext_wait_q) begin
+              ex_self_stall = 1'b1;
+            end
+          end
+        end
         OP_TX: begin
           if (ex_ir[9:8] == 2'd0) begin
             if (!tx_rdy_i) begin
@@ -253,6 +275,11 @@ module pe_core #(
             ex_self_stall = 1'b1;
           end
         end
+        OP_CRC: begin
+          if (HAS_CRC && !ext_wait_q) begin
+            ex_self_stall = 1'b1;
+          end
+        end
         OP_SYS: begin
           if (ex_ir[11:8] == 4'd2 && !barrier_release_i) begin
             ex_self_stall = 1'b1;
@@ -264,6 +291,11 @@ module pe_core #(
       endcase
     end
   end
+
+  wire crc_launch        = HAS_CRC && !halted_q && !delay_active && ex_avail
+                        && (ex_op == OP_CRC) && !ext_wait_q;
+  wire ext_csr_rd_launch = HAS_CRC && !halted_q && !delay_active && ex_avail
+                        && (ex_op == OP_CSR) && !csr_is_base && !ex_ir[9] && !ext_wait_q;
 
   wire ex_retire = !halted_q && !delay_active && ex_avail && !ex_self_stall;
 
@@ -329,13 +361,47 @@ module pe_core #(
   reg        do_halt;
   reg        do_loop_zero;
 
-  // Shared 17-bit ALU adder/subtractor (replaces 6 separate add/sub/cmp units)
-  wire        alu_use_imm = ex_fn4[3];  // 8:ADDI, 9:SUBI, F:CMPI
-  wire        alu_is_sub  = (ex_fn4 == 4'h2) || (ex_fn4 == 4'h7) || (ex_fn4 == 4'h9) || (ex_fn4 == 4'hF);
-  wire [15:0] alu_op_b    = alu_use_imm ? {12'd0, ex_imm4} : ex_rs_v;
+  // Explicit 4x4 Carry-Select Adder + parallel nibble zero-detect
+  // (replaces 16-bit ripple-carry + serial wb_data==0 on ADD/SUB/CMP/ADDI/SUBI/CMPI)
+  wire        alu_use_imm  = ex_fn4[3];  // 8:ADDI, 9:SUBI, F:CMPI
+  wire        alu_is_sub   = (ex_fn4 == 4'h2) || (ex_fn4 == 4'h7) || (ex_fn4 == 4'h9) || (ex_fn4 == 4'hF);
+  wire [15:0] alu_op_b     = alu_use_imm ? {12'd0, ex_imm4} : ex_rs_v;
   wire [15:0] alu_op_b_eff = alu_is_sub ? (~alu_op_b) : alu_op_b;
-  wire [16:0] alu_sum     = {1'b0, ex_rd_v} + {1'b0, alu_op_b_eff} + {16'd0, alu_is_sub};
-  wire        alu_borrow  = !alu_sum[16];  // 1 iff ex_rd_v < alu_op_b when subtracting
+
+  wire [4:0] csa_n0 = {1'b0, ex_rd_v[3:0]} + {1'b0, alu_op_b_eff[3:0]} + {4'd0, alu_is_sub};
+  wire       csa_z0 = (csa_n0[3:0] == 4'd0);
+
+  (* keep = "true" *) wire [4:0] csa_n1_0 = {1'b0, ex_rd_v[7:4]}   + {1'b0, alu_op_b_eff[7:4]};
+  (* keep = "true" *) wire [4:0] csa_n1_1 = {1'b0, ex_rd_v[7:4]}   + {1'b0, alu_op_b_eff[7:4]}   + 5'd1;
+  wire       csa_z1_0 = (csa_n1_0[3:0] == 4'd0);
+  wire       csa_z1_1 = (csa_n1_1[3:0] == 4'd0);
+
+  (* keep = "true" *) wire [4:0] csa_n2_0 = {1'b0, ex_rd_v[11:8]}  + {1'b0, alu_op_b_eff[11:8]};
+  (* keep = "true" *) wire [4:0] csa_n2_1 = {1'b0, ex_rd_v[11:8]}  + {1'b0, alu_op_b_eff[11:8]}  + 5'd1;
+  wire       csa_z2_0 = (csa_n2_0[3:0] == 4'd0);
+  wire       csa_z2_1 = (csa_n2_1[3:0] == 4'd0);
+
+  (* keep = "true" *) wire [4:0] csa_n3_0 = {1'b0, ex_rd_v[15:12]} + {1'b0, alu_op_b_eff[15:12]};
+  (* keep = "true" *) wire [4:0] csa_n3_1 = {1'b0, ex_rd_v[15:12]} + {1'b0, alu_op_b_eff[15:12]} + 5'd1;
+  wire       csa_z3_0 = (csa_n3_0[3:0] == 4'd0);
+  wire       csa_z3_1 = (csa_n3_1[3:0] == 4'd0);
+
+  wire       csa_c1   = csa_n0[4];
+  wire       csa_c2   = csa_c1 ? csa_n1_1[4] : csa_n1_0[4];
+  wire       csa_c3   = csa_c2 ? csa_n2_1[4] : csa_n2_0[4];
+  wire       csa_cout = csa_c3 ? csa_n3_1[4] : csa_n3_0[4];
+
+  wire [15:0] alu_sum_lo = {
+    csa_c3 ? csa_n3_1[3:0] : csa_n3_0[3:0],
+    csa_c2 ? csa_n2_1[3:0] : csa_n2_0[3:0],
+    csa_c1 ? csa_n1_1[3:0] : csa_n1_0[3:0],
+    csa_n0[3:0]
+  };
+  wire       csa_z1     = csa_c1 ? csa_z1_1 : csa_z1_0;
+  wire       csa_z2     = csa_c2 ? csa_z2_1 : csa_z2_0;
+  wire       csa_z3     = csa_c3 ? csa_z3_1 : csa_z3_0;
+  (* keep = "true" *) wire alu_zero = csa_z0 & csa_z1 & csa_z2 & csa_z3;
+  wire       alu_borrow = !csa_cout;  // 1 iff ex_rd_v < alu_op_b when subtracting
 
   // Shared 16-bit right barrel shifter (SHL reuses via pure wire bit-reversal)
   wire        alu_is_shl   = (ex_fn4 == 4'hA);
@@ -413,12 +479,14 @@ module pe_core #(
     end
   end
 
-  // Combinational external CSR / XFER / CRC pulses
+  // External CSR / XFER / CRC pulses
+  // When HAS_CRC==1 (Heavy lanes), ext_csr_* and crc_* are fully registered to break
+  // imem_pe0/1/A_DOUT -> heavy_phy combinational paths.
   wire ex_is_ext_csr = ex_retire && (ex_op == OP_CSR) && !csr_is_base;
-  assign ext_csr_req_o   = ex_is_ext_csr;
-  assign ext_csr_wr_o    = ex_ir[9];
-  assign ext_csr_addr_o  = ex_imm8;
-  assign ext_csr_wdata_o = ex_rd_v;
+  assign ext_csr_req_o   = HAS_CRC ? ext_csr_req_q   : ex_is_ext_csr;
+  assign ext_csr_wr_o    = HAS_CRC ? ext_csr_wr_q    : ex_ir[9];
+  assign ext_csr_addr_o  = HAS_CRC ? ext_csr_addr_q  : ex_imm8;
+  assign ext_csr_wdata_o = HAS_CRC ? ext_csr_wdata_q : ex_rd_v;
 
   assign xfer_req_o   = ex_retire && (ex_op == OP_XFER);
   assign xfer_op_o    = ex_ir[9:8];
@@ -426,10 +494,10 @@ module pe_core #(
   assign xfer_wdata_o = ex_rd_v;
   assign xfer_imm_o   = ex_imm4;
 
-  assign crc_req_o   = ex_retire && (ex_op == OP_CRC) && HAS_CRC;
-  assign crc_fn_o    = ex_ir[9:6];
-  assign crc_nbits_o = ex_imm4;
-  assign crc_wdata_o = ex_rd_v;
+  assign crc_req_o   = HAS_CRC ? crc_req_q           : 1'b0;
+  assign crc_fn_o    = HAS_CRC ? crc_fn_q            : ex_ir[9:6];
+  assign crc_nbits_o = HAS_CRC ? 4'd0                : ex_imm4;
+  assign crc_wdata_o = HAS_CRC ? {15'd0, crc_wbit_q} : ex_rd_v;
 
   // Combinational next-state computation (keeps sequential block 100% non-blocking)
   reg        wb_en;
@@ -493,19 +561,19 @@ module pe_core #(
             end
             4'h1, 4'h8: begin  // ADD, ADDI
               wb_en   = 1'b1;
-              wb_data = alu_sum[15:0];
+              wb_data = alu_sum_lo;
               upd_c   = 1'b1;
-              next_c  = alu_sum[16];
+              next_c  = csa_cout;
               upd_z   = 1'b1;
-              next_z  = wb_is_zero;
+              next_z  = alu_zero;
             end
             4'h2, 4'h9: begin  // SUB, SUBI
               wb_en   = 1'b1;
-              wb_data = alu_sum[15:0];
+              wb_data = alu_sum_lo;
               upd_c   = 1'b1;
               next_c  = alu_borrow;
               upd_z   = 1'b1;
-              next_z  = wb_is_zero;
+              next_z  = alu_zero;
             end
             4'h3: begin  // AND
               wb_en   = 1'b1;
@@ -531,12 +599,11 @@ module pe_core #(
               upd_z   = 1'b1;
               next_z  = wb_is_zero;
             end
-            4'h7, 4'hF: begin  // CMP, CMPI (reuse alu_sum + wb_is_zero without writing rd)
-              wb_data = alu_sum[15:0];
+            4'h7, 4'hF: begin  // CMP, CMPI (parallel CSA zero flag, no wb_data dependency)
               upd_c   = 1'b1;
               next_c  = alu_borrow;
               upd_z   = 1'b1;
-              next_z  = wb_is_zero;
+              next_z  = alu_zero;
             end
             4'hA, 4'hB: begin  // SHL, SHR
               wb_en   = 1'b1;
@@ -771,6 +838,15 @@ module pe_core #(
       rx_nbits_q    <= 4'd0;
       rx_flg_q      <= 4'd0;
 
+      ext_wait_q      <= 1'b0;
+      crc_req_q       <= 1'b0;
+      crc_fn_q        <= 4'd0;
+      crc_wbit_q      <= 1'b0;
+      ext_csr_req_q   <= 1'b0;
+      ext_csr_wr_q    <= 1'b0;
+      ext_csr_addr_q  <= 8'd0;
+      ext_csr_wdata_q <= 16'd0;
+
       trace_valid_q <= 1'b0;
       trace_fn_q    <= 4'd0;
       trace_tag_q   <= 2'd0;
@@ -786,8 +862,27 @@ module pe_core #(
       rx_ctrl_q     <= 1'b0;
       trace_valid_q <= 1'b0;
       glitch_fire_q <= 1'b0;
+      if (HAS_CRC) begin
+        crc_req_q     <= 1'b0;
+        ext_csr_req_q <= 1'b0;
+        ext_csr_wr_q  <= 1'b0;
+      end
 
       if (!halted_q) begin
+        if (HAS_CRC) begin
+          if (crc_launch) begin
+            crc_req_q  <= 1'b1;
+            crc_fn_q   <= ex_ir[9:6];
+            crc_wbit_q <= ex_rd_v[0];
+            ext_wait_q <= 1'b1;
+          end else if (ext_csr_rd_launch) begin
+            ext_csr_addr_q <= ex_imm8;
+            ext_wait_q     <= 1'b1;
+          end else if (ex_retire && ext_wait_q) begin
+            ext_wait_q <= 1'b0;
+          end
+        end
+
         if (delay_active) begin
           delay_cnt_q <= delay_cnt_q - 16'd1;
         end
@@ -818,7 +913,14 @@ module pe_core #(
                   8'h02: phy_cfg_q <= ex_rd_v;
                   8'h04: pin_out_q <= ex_rd_v[7:0];
                   8'h05: pin_oe_q  <= ex_rd_v[7:0];
-                  default: begin end
+                  default: begin
+                    if (HAS_CRC && !csr_is_base) begin
+                      ext_csr_req_q   <= 1'b1;
+                      ext_csr_wr_q    <= 1'b1;
+                      ext_csr_addr_q  <= ex_imm8;
+                      ext_csr_wdata_q <= ex_rd_v;
+                    end
+                  end
                 endcase
               end
             end
