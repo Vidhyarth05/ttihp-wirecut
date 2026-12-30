@@ -14,8 +14,7 @@ set_clock_transition 0.1500 [get_clocks {clk}]
 set_clock_uncertainty -setup 0.2500 [get_clocks {clk}]
 set_clock_uncertainty -hold 0.1000 [get_clocks {clk}]
 
-set non_clk_inputs [remove_from_collection [all_inputs] [get_ports {clk}]]
-set_input_delay 3.3320 -clock [get_clocks {clk}] -add_delay $non_clk_inputs
+set_input_delay 3.3320 -clock [get_clocks {clk}] -add_delay [all_inputs -no_clocks]
 set_output_delay 3.3320 -clock [get_clocks {clk}] -add_delay [all_outputs]
 
 set_load -pin_load 0.0060 [all_outputs]
