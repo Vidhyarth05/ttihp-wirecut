@@ -1,7 +1,9 @@
 {
   "//": "LibreLane configuration for tt_um_vidhyarth05_wirecut (8x4, IHP SG13CMOS5L, 5x 256x16 SRAM)",
 
-  "PL_TARGET_DENSITY_PCT": 55,
+  "PL_TARGET_DENSITY_PCT": 75,
+  "GPL_CELL_PADDING": 1,
+  "DPL_CELL_PADDING": 1,
 
   "//": "60 MHz target clock period (16.66 ns == 60.024 MHz).",
   "CLOCK_PERIOD": 16.66,
